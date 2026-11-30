@@ -1,0 +1,1 @@
+ALTER TABLE "booths" ALTER COLUMN "device_token_id" SET DATA TYPE text USING "device_token_id"::text;

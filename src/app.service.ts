@@ -8,7 +8,7 @@ import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import { AppLogger } from './common/logger.service.js';
 import { AppRepository } from './app.repository.js';
-import { RequestUser } from './entity/requestUser.entity.js';
+import { RequestDevice, RequestUser } from './entity/requestUser.entity.js';
 import { CreateInstallDto } from './dto/install.dto.js';
 import { encryptAccessToken } from './common/utils/encrypt.js';
 
@@ -35,8 +35,8 @@ export class AppService {
 
     const booths = await this.appRepository.findInstallableBooths(
       user.tenantId,
-      dto.locationId,
       dto.boothId,
+      dto.locationId,
     );
     if (!booths)
       throw new NotFoundException(
@@ -79,5 +79,43 @@ export class AppService {
       AppService.name,
     );
     return { ...catalog, encryptedTokenDevice };
+  }
+
+  async syncFrameData(user: RequestDevice, serialNumber: string) {
+    const deviceId = serialNumber?.trim();
+    if (!deviceId) throw new BadRequestException('X-DEVICE-ID is required');
+    if (deviceId.length > 50)
+      throw new BadRequestException(
+        'X-DEVICE-ID must not exceed 50 characters',
+      );
+
+    const booth = await this.appRepository.findInstallableBooths(
+      user.tenantId,
+      user.boothId,
+    );
+    if (!booth) {
+      throw new NotFoundException(
+        'Booth was not found, is inactive, or does not belong to this tenant',
+      );
+    }
+
+    const frames = await this.appRepository.checkSyncFrameCatalogue(
+      user.tenantId,
+      user.boothId,
+    );
+
+    if (frames === null) {
+      this.logger.debug(
+        `Frame sync skipped (no changes): deviceId=${deviceId} tenantId=${user.tenantId} boothId=${user.boothId}`,
+        AppService.name,
+      );
+      return null;
+    }
+
+    this.logger.log(
+      `Frame synced: deviceId=${deviceId} tenantId=${user.tenantId} boothId=${user.boothId} frames=${frames.length}`,
+      AppService.name,
+    );
+    return frames;
   }
 }

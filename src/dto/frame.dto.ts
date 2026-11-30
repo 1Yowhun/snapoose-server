@@ -105,7 +105,6 @@ export class CreateCustomFrameDto {
   @ArrayUnique({
     message: 'Booth IDs must not contain duplicates',
   })
-  @ValidateNested({ each: true })
   @IsUUID('4', { each: true, message: 'Each Booth ID must be a valid UUID' })
   boothIds: string[];
 

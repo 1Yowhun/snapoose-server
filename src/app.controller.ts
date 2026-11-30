@@ -3,8 +3,9 @@ import { AppService } from './app.service.js';
 import { Public } from './common/decorators/public.decorator.js';
 import { ResponseMessage } from './common/decorators/metadata.decorator.js';
 import { CurrentUser } from './common/decorators/currentUser.decorator.js';
-import { RequestUser } from './entity/requestUser.entity.js';
+import { RequestDevice, RequestUser } from './entity/requestUser.entity.js';
 import { CreateInstallDto } from './dto/install.dto.js';
+import { DeviceOnly } from './common/decorators/device.decorator.js';
 
 @Controller()
 export class AppController {
@@ -33,5 +34,16 @@ export class AppController {
     @Body() dto: CreateInstallDto,
   ) {
     return this.appService.installationDevice(user, serialNumber, dto);
+  }
+
+  @DeviceOnly()
+  @Get('/desk/sync')
+  @ResponseMessage('Desktop synchronize data successfully')
+  @Header('content-type', 'application/json')
+  async sync(
+    @CurrentUser() user: RequestDevice,
+    @Headers('x-device-id') serialNumber: string,
+  ) {
+    return this.appService.syncFrameData(user, serialNumber);
   }
 }

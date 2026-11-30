@@ -1,4 +1,4 @@
-import { Inject } from '@nestjs/common';
+import { Inject, NotFoundException } from '@nestjs/common';
 import { DRIZZLE } from './shared/infra/database/drizzle.factory.js';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { and, eq, inArray, ne, notInArray } from 'drizzle-orm';
@@ -15,14 +15,15 @@ import {
   voucherBooths,
 } from './shared/infra/database/schema/voucher.schema.js';
 import { booths } from './shared/infra/database/schema/booth.schema.js';
+import { catalogues } from './shared/infra/database/schema/catalogue.schema.js';
 
 export class AppRepository {
   constructor(@Inject(DRIZZLE) private readonly db: NodePgDatabase) {}
 
   async findInstallableBooths(
     tenantId: string,
-    locationId: string,
     boothId: string,
+    locationId?: string,
   ) {
     const [data] = await this.db
       .select({ id: booths.id })
@@ -31,8 +32,8 @@ export class AppRepository {
         and(
           eq(booths.id, boothId),
           eq(booths.tenantId, tenantId),
-          eq(booths.locationId, locationId),
           eq(booths.isActive, true),
+          locationId ? eq(booths.locationId, locationId) : undefined,
         ),
       )
       .limit(1);
@@ -82,6 +83,41 @@ export class AppRepository {
       .limit(1);
 
     return !!data;
+  }
+
+  async checkSyncFrameCatalogue(tenantId: string, boothId: string) {
+    return await this.db.transaction(async (tx) => {
+      // 1. Matikan flag secara atomik. Kalau tidak ada baris yang berubah, berarti tidak ada sinyal sync
+      const [claimed] = await tx
+        .update(catalogues)
+        .set({ frameSyncAt: false })
+        .where(
+          and(
+            eq(catalogues.tenantId, tenantId),
+            eq(catalogues.frameSyncAt, true),
+          ),
+        )
+        .returning({ id: catalogues.tenantId });
+
+      if (!claimed) return null;
+
+      return await tx
+        .select()
+        .from(frames)
+        .where(
+          and(
+            eq(frames.tenantId, tenantId),
+            eq(frames.isActive, true),
+            inArray(
+              frames.id,
+              tx
+                .select({ frameId: frameBooths.frameId })
+                .from(frameBooths)
+                .where(eq(frameBooths.boothId, boothId)),
+            ),
+          ),
+        );
+    });
   }
 
   async getDataByBooth(tenantId: string, boothId: string) {

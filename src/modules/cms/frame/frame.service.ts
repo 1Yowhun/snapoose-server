@@ -14,12 +14,15 @@ import { RequestUser } from '../../../entity/requestUser.entity.js';
 import { AppLogger } from '../../../common/logger.service.js';
 import sharp from 'sharp';
 import { NewFrame } from '../../../shared/infra/database/schema/frame.schema.js';
+import { StorageService } from '../../../shared/infra/cloudflare/storage.service.js';
+import { extname } from 'path';
 
 @Injectable()
 export class FrameService {
   constructor(
     private readonly frameRepository: FrameRepository,
     private readonly logger: AppLogger,
+    private readonly storage: StorageService,
   ) {}
 
   private async readImageSize(buffer: Buffer) {
@@ -46,37 +49,43 @@ export class FrameService {
     userId: string,
     tenantId: string,
   ) {
+    const id = randomUUID();
     const { boothIds, ...frameDetails } = data;
+    const ext = extname(file.originalname).toLowerCase() || '.png';
     const size = await this.readImageSize(file.buffer);
-    const key = `frames/${randomUUID()}-${file.originalname}`;
-
-    const framePhoto = await this.frameRepository.createFrameObject(
-      key,
-      file.buffer,
-      file.mimetype,
-    );
-
-    const url = framePhoto.url;
-    console.log(url);
+    if (!size?.width || !size?.height) {
+      throw new BadRequestException('Invalid image dimensions');
+    }
+    const key = `tenants/${tenantId}/frames/${id}${ext}`;
+    await this.storage.upload(key, file.buffer, file.mimetype);
     const payload: NewFrame = {
       ...frameDetails,
-      tenantId: tenantId,
+      id,
+      tenantId,
       canvasHeight: size.height,
       canvasWidth: size.width,
-      overlayUrl: url,
+      overlayUrl: key,
       createdBy: userId,
       updatedBy: userId,
     };
 
-    const frame = await this.frameRepository.createFrameDB(
-      { ...payload },
-      boothIds,
-    );
-    this.logger.log(
-      `Frame created: frameId=${frame.id} tenantId=${tenantId} userId=${userId}`,
-      FrameService.name,
-    );
-    return frame;
+    try {
+      const frame = await this.frameRepository.createFrameDB(payload, boothIds);
+      this.logger.log(
+        `Frame created: frameId=${frame.id} tenantId=${tenantId} userId=${userId}`,
+        FrameService.name,
+      );
+      return frame;
+    } catch (error) {
+      await this.storage.delete(key).catch((err) => {
+        this.logger.error(
+          `Cleanup failed for frame key=${key}`,
+          String(err),
+          FrameService.name,
+        );
+      });
+      throw error;
+    }
   }
 
   async postCustomFrame(
@@ -84,22 +93,20 @@ export class FrameService {
     data: CreateCustomFrameDto,
     user: RequestUser,
   ) {
+    const id = randomUUID();
     const { boothIds, ...frameDetails } = data;
+    const ext = extname(file.originalname).toLowerCase() || '.png';
     const size = await this.readImageSize(file.buffer);
-    const key = `frames/${randomUUID()}-${file.originalname}`;
-
-    const framePhoto = await this.frameRepository.createFrameObject(
-      key,
-      file.buffer,
-      file.mimetype,
-    );
-
-    const url = framePhoto.url;
+    if (!size?.width || !size?.height) {
+      throw new BadRequestException('Invalid image dimensions');
+    }
+    const key = `tenants/${user.tenantId}/frames/${id}${ext}`;
+    await this.storage.upload(key, file.buffer, file.mimetype);
 
     const payload = {
       ...frameDetails,
       tenantId: user.tenantId,
-      overlayUrl: url,
+      overlayUrl: key,
       frameType: 'CUSTOM',
       canvasHeight: size.height,
       canvasWidth: size.width,
@@ -109,15 +116,23 @@ export class FrameService {
       updatedBy: user.sub,
     };
 
-    const frame = await this.frameRepository.createFrameDB(
-      { ...payload },
-      boothIds,
-    );
-    this.logger.log(
-      `Custom frame created: frameId=${frame.id} tenantId=${user.tenantId} userId=${user.sub}`,
-      FrameService.name,
-    );
-    return frame;
+    try {
+      const frame = await this.frameRepository.createFrameDB(payload, boothIds);
+      this.logger.log(
+        `Frame created: frameId=${frame.id} tenantId=${user.tenantId} userId=${user.sub}`,
+        FrameService.name,
+      );
+      return frame;
+    } catch (error) {
+      await this.storage.delete(key).catch((err) => {
+        this.logger.error(
+          `Cleanup failed for frame key=${key}`,
+          String(err),
+          FrameService.name,
+        );
+      });
+      throw error;
+    }
   }
 
   async getFrame(tenantId: string, userId: string, filter: FilterFrameDto) {

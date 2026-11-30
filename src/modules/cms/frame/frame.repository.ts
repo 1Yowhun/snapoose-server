@@ -52,10 +52,10 @@ export class FrameRepository {
         }
         await tx
           .insert(catalogues)
-          .values({ tenantId: data.tenantId, frameSync: sql`now()` })
+          .values({ tenantId: data.tenantId, frameSync: sql`now()`, frameSyncAt: true })
           .onConflictDoUpdate({
             target: catalogues.tenantId,
-            set: { frameSync: sql`now()` },
+            set: { frameSync: sql`now()`, frameSyncAt: true, },
           });
 
         return newFrame;
@@ -204,10 +204,10 @@ export class FrameRepository {
         .where(and(eq(frames.tenantId, tenantId), eq(frames.id, id))),
       this.db
         .insert(catalogues)
-        .values({ tenantId: tenantId, frameSync: sql`now()` })
+        .values({ tenantId: tenantId, frameSync: sql`now()`, frameSyncAt: true })
         .onConflictDoUpdate({
           target: catalogues.tenantId,
-          set: { frameSync: sql`now()` },
+          set: { frameSync: sql`now()`, frameSyncAt: true, },
         }),
     ]);
   }
