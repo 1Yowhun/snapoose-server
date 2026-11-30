@@ -1,0 +1,1 @@
+ALTER TABLE "catalogues" ADD COLUMN "frame_sync_at" boolean DEFAULT false NOT NULL;
