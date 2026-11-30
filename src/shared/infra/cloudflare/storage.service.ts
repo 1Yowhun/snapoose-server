@@ -43,6 +43,17 @@ export class StorageService {
     );
   }
 
+  async delete(key: string) {
+    await this.r2.send(
+      new DeleteObjectsCommand({
+        Bucket: this.bucket,
+        Delete: {
+          Objects: [{ Key: key }],
+        },
+      }),
+    );
+  }
+
   // untuk <img> / <video> di halaman galeri
   previewUrl(key: string, expiresIn = 3600) {
     return getSignedUrl(
