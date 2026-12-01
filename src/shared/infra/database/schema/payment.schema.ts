@@ -29,27 +29,22 @@ export const payments = pgTable('payment', {
   tenantId: uuid('tenant_id')
     .notNull()
     .references(() => tenants.id, { onDelete: 'cascade' }),
-  frameId: uuid('frame_id')
-    .notNull()
-    .references(() => frames.id, {
-      onDelete: 'cascade',
-    }),
-  voucherId: uuid('voucher_id').references(() => vouchers.id, {
-    onDelete: 'cascade',
-  }),
   boothId: uuid('booth_id')
     .notNull()
-    .references(() => booths.id, {
-      onDelete: 'cascade',
-    }),
+    .references(() => booths.id, { onDelete: 'restrict' }),
   productId: uuid('product_id')
     .notNull()
-    .references(() => products.id, {
-      onDelete: 'cascade',
-    }),
+    .references(() => products.id, { onDelete: 'restrict' }),
+  frameId: uuid('frame_id')
+    .notNull()
+    .references(() => frames.id, { onDelete: 'restrict' }),
   midtransOrderId: varchar('midtrans_order_id', { length: 50 })
     .notNull()
     .unique(),
+  voucherId: uuid('voucher_id').references(() => vouchers.id, {
+    onDelete: 'restrict',
+  }),
+  voucherCode: varchar('voucher_code', { length: 50 }),
   subtotal: numeric('sub_total', { precision: 12, scale: 2 }),
   discountAmount: numeric('discount_amount', { precision: 12, scale: 2 }),
   totalAmount: numeric('total_amount', { precision: 12, scale: 2 }),
