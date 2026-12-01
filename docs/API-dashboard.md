@@ -1,6 +1,6 @@
 # Snapoose Pro — API Web Dashboard
 
-Endpoint untuk web dashboard admin (Next.js): autentikasi, tenant, location, booth, frame, product, dan voucher. Diperbarui pada **30 November 2026**.
+Endpoint untuk web dashboard admin (Next.js): autentikasi, tenant, location, booth, frame, product, dan voucher. Diperbarui pada **1 Desember 2026**.
 
 Aturan umum (base URL, format respons, format error, validasi) ada di [API.md](API.md). Endpoint desktop ada di [API-desktop.md](API-desktop.md); halaman download pelanggan ada di [API-public.md](API-public.md).
 
@@ -637,7 +637,7 @@ Kirim `discountPercent` dan `quota` sebagai number JSON, bukan string. Jangan ki
 
 Respons: `201`, message `Voucher created successfully`, tanpa `data`.
 
-Kode voucher unik per tenant tanpa membedakan huruf besar/kecil. Duplikat menghasilkan `409 Voucher code already exists`. Walaupun schema mendukung `quota: null` untuk kuota tidak terbatas, DTO create belum menerima null.
+Kode voucher unik per tenant tanpa membedakan huruf besar/kecil. Duplikat menghasilkan `409 Voucher code already exists`. Kode ini yang diketik pelanggan di desktop (`voucherCode` pada `POST /payment`). Desktop hanya menerima `A-Z 0-9 _ -` dengan panjang 3–50 dan selalu mengirimnya dalam huruf besar, sedangkan DTO create belum membatasi format itu: kode seperti `DISKON 10%` atau kode huruf kecil saat ini bisa dibuat tetapi tidak bisa dipakai di desktop. Walaupun schema mendukung `quota: null` untuk kuota tidak terbatas, DTO create belum menerima null.
 
 Relasi booth disimpan ke `voucher_booths`. Booth nonaktif masih boleh dipilih. Booth tidak ditemukan atau milik tenant lain menghasilkan `404 Booth not found`. Voucher, relasi, dan pembaruan catalogue berada dalam satu transaction. Pemetaan error database masih luas: semua `23505` menjadi pesan duplikat kode voucher dan semua `23503` menjadi pesan booth tidak ditemukan, tanpa memeriksa nama constraint.
 

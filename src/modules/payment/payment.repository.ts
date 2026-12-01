@@ -23,6 +23,7 @@ import {
 
 const paymentResponse = {
   id: payments.id,
+  tenantId: payments.tenantId,
   midtransOrderId: payments.midtransOrderId,
   productId: payments.productId,
   frameId: payments.frameId,
@@ -176,13 +177,14 @@ export class PaymentRepository {
   ) {
     return this.db.transaction(async (tx) => {
       let discount = 0;
-      if (data.voucherCode) {
+      if (data.voucherId) {
         const [reserved] = await tx
           .update(vouchers)
           .set({ usedCount: sql`${vouchers.usedCount} + 1` })
           .where(
             and(
-              eq(vouchers.voucherCode, data.voucherCode),
+              eq(vouchers.id, data.voucherId),
+              eq(vouchers.tenantId, data.tenantId),
               eq(vouchers.isActive, true),
               withinPeriod(vouchers.validFrom, vouchers.validUntil),
               or(
@@ -250,11 +252,16 @@ export class PaymentRepository {
         .returning({ ...paymentResponse });
       if (!data) return null; // sudah diproses sebelumnya
 
-      if (data.voucherCode) {
+      if (data.voucherId) {
         await tx
           .update(vouchers)
           .set({ usedCount: sql`GREATEST(${vouchers.usedCount} - 1, 0)` })
-          .where(eq(vouchers.voucherCode, data.voucherCode));
+          .where(
+            and(
+              eq(vouchers.id, data.voucherId),
+              eq(vouchers.tenantId, data.tenantId),
+            ),
+          );
       }
       return data;
     });
