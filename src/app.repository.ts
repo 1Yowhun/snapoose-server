@@ -121,7 +121,7 @@ export class AppRepository {
   }
 
   async getDataByBooth(tenantId: string, boothId: string) {
-    const [availableProducts, availableFrames, availableVouchers] =
+    const [availableProducts, availableFrames] =
       await Promise.all([
         this.db
           .select()
@@ -156,29 +156,11 @@ export class AppRepository {
               ),
             ),
           ),
-
-        this.db
-          .select()
-          .from(vouchers)
-          .where(
-            and(
-              eq(vouchers.tenantId, tenantId),
-              eq(vouchers.isActive, true),
-              inArray(
-                vouchers.id,
-                this.db
-                  .select({ voucherId: voucherBooths.voucherId })
-                  .from(voucherBooths)
-                  .where(eq(voucherBooths.boothId, boothId)),
-              ),
-            ),
-          ),
       ]);
 
     return {
       products: availableProducts,
       frames: availableFrames,
-      vouchers: availableVouchers,
     };
   }
 }
