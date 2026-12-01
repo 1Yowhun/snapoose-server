@@ -27,6 +27,7 @@ const paymentResponse = {
   productId: payments.productId,
   frameId: payments.frameId,
   voucherId: payments.voucherId,
+  voucherCode: payments.voucherCode,
   subtotal: payments.subtotal,
   discountAmount: payments.discountAmount,
   totalAmount: payments.totalAmount,
@@ -40,7 +41,7 @@ export type PaymentResponse = Pick<
   | 'id'
   | 'midtransOrderId'
   | 'frameId'
-  | 'voucherId'
+  | 'voucherCode'
   | 'subtotal'
   | 'discountAmount'
   | 'totalAmount'
@@ -133,7 +134,7 @@ export class PaymentRepository {
     return data ?? null;
   }
 
-  async findVoucher(tenantId: string, boothId: string, voucherId: string) {
+  async findVoucher(tenantId: string, boothId: string, voucherCode: string) {
     const [data] = await this.db
       .select({
         id: vouchers.id,
@@ -150,7 +151,7 @@ export class PaymentRepository {
       )
       .where(
         and(
-          eq(vouchers.id, voucherId),
+          eq(vouchers.voucherCode, voucherCode),
           eq(vouchers.tenantId, tenantId),
           eq(vouchers.isActive, true),
           withinPeriod(vouchers.validFrom, vouchers.validUntil),
@@ -175,13 +176,13 @@ export class PaymentRepository {
   ) {
     return this.db.transaction(async (tx) => {
       let discount = 0;
-      if (data.voucherId) {
+      if (data.voucherCode) {
         const [reserved] = await tx
           .update(vouchers)
           .set({ usedCount: sql`${vouchers.usedCount} + 1` })
           .where(
             and(
-              eq(vouchers.id, data.voucherId),
+              eq(vouchers.voucherCode, data.voucherCode),
               eq(vouchers.isActive, true),
               withinPeriod(vouchers.validFrom, vouchers.validUntil),
               or(
@@ -249,11 +250,11 @@ export class PaymentRepository {
         .returning({ ...paymentResponse });
       if (!data) return null; // sudah diproses sebelumnya
 
-      if (data.voucherId) {
+      if (data.voucherCode) {
         await tx
           .update(vouchers)
           .set({ usedCount: sql`GREATEST(${vouchers.usedCount} - 1, 0)` })
-          .where(eq(vouchers.id, data.voucherId));
+          .where(eq(vouchers.voucherCode, data.voucherCode));
       }
       return data;
     });

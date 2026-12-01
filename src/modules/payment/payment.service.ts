@@ -51,15 +51,15 @@ export class PaymentService {
     const [frame, product, voucher] = await Promise.all([
       this.paymentRepository.findFrame(tenantId, boothId, dto.frameId),
       this.paymentRepository.findProduct(tenantId, boothId, dto.productId),
-      dto.voucherId
-        ? this.paymentRepository.findVoucher(tenantId, boothId, dto.voucherId)
+      dto.voucherCode
+        ? this.paymentRepository.findVoucher(tenantId, boothId, dto.voucherCode)
         : null,
     ]);
     if (!product)
       throw new NotFoundException('Product is not available at this booth');
     if (!frame)
       throw new NotFoundException('Frame is not available at this booth');
-    if (dto.voucherId && !voucher)
+    if (dto.voucherCode && !voucher)
       throw new NotFoundException(
         'Voucher is not available, expired, or out of quota',
       );
@@ -74,6 +74,7 @@ export class PaymentService {
           productId: product.id,
           frameId: frame.id,
           voucherId: voucher?.id ?? null,
+          voucherCode: voucher?.voucherCode ?? null,
           idempotencyKey,
         },
         Math.round(Number(product.price)),
@@ -224,7 +225,7 @@ export class PaymentService {
     const same =
       existing.productId === dto.productId &&
       existing.frameId === dto.frameId &&
-      existing.voucherId === (dto.voucherId ?? null) &&
+      existing.voucherCode === (dto.voucherCode ?? null) &&
       (!dto.boothId || existing.boothId === dto.boothId);
     if (!same)
       throw new ConflictException(

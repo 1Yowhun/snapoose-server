@@ -1,0 +1,5 @@
+ALTER TABLE "payment" ADD COLUMN "voucher_id" uuid;--> statement-breakpoint
+ALTER TABLE "payment" ADD CONSTRAINT "payment_voucher_id_vouchers_id_fkey" FOREIGN KEY ("voucher_id") REFERENCES "vouchers"("id") ON DELETE RESTRICT;--> statement-breakpoint
+ALTER TABLE "payment" DROP CONSTRAINT "payment_frame_id_frames_id_fkey", ADD CONSTRAINT "payment_frame_id_frames_id_fkey" FOREIGN KEY ("frame_id") REFERENCES "frames"("id") ON DELETE RESTRICT;--> statement-breakpoint
+ALTER TABLE "payment" DROP CONSTRAINT "payment_booth_id_booths_id_fkey", ADD CONSTRAINT "payment_booth_id_booths_id_fkey" FOREIGN KEY ("booth_id") REFERENCES "booths"("id") ON DELETE RESTRICT;--> statement-breakpoint
+ALTER TABLE "payment" DROP CONSTRAINT "payment_product_id_products_id_fkey", ADD CONSTRAINT "payment_product_id_products_id_fkey" FOREIGN KEY ("product_id") REFERENCES "products"("id") ON DELETE RESTRICT;
