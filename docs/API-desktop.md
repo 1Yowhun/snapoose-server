@@ -1,6 +1,6 @@
 # Snapoose Pro — API Desktop
 
-Endpoint untuk aplikasi desktop booth (Electron): instalasi perangkat, sinkronisasi frame, payment QRIS, session foto, dan heartbeat. Diperbarui pada **30 November 2026**.
+Endpoint untuk aplikasi desktop booth (Electron): instalasi perangkat, sinkronisasi frame, payment QRIS, session foto, dan heartbeat. Diperbarui pada **1 Desember 2026**.
 
 Aturan umum (base URL, format respons, format error, validasi) ada di [API.md](API.md). Endpoint dashboard ada di [API-dashboard.md](API-dashboard.md); halaman yang dibuka pelanggan setelah scan QR ada di [API-public.md](API-public.md).
 
@@ -21,7 +21,7 @@ Aturan umum (base URL, format respons, format error, validasi) ada di [API.md](A
 | Method | Path                     | Akses                         | Status | Message sukses                                        | Isi `data`                                          |
 | ------ | ------------------------ | ----------------------------- | ------ | ----------------------------------------------------- | --------------------------------------------------- |
 | POST   | `/auth/login`            | Public                        | 201    | Login successful                                      | `{ user, encryptedToken }` (lihat [dashboard](API-dashboard.md#login--post-authlogin)) |
-| POST   | `/desk/install`          | User token + `X-DEVICE-ID`    | 201    | Desktop Installation successfully                     | `{ products, frames, vouchers, encryptedTokenDevice }` |
+| POST   | `/desk/install`          | User token + `X-DEVICE-ID`    | 201    | Desktop Installation successfully                     | `{ products, frames, encryptedTokenDevice }`         |
 | GET    | `/desk/sync`             | Device token                  | 200    | Desktop synchronize data successfully                 | `null` atau array frame                             |
 | POST   | `/payment`               | Device token                  | 201    | Payment request processed                             | Payment                                             |
 | GET    | `/payment/:id/status`    | Device token                  | 200    | Test get status                                       | Payment                                             |
@@ -95,7 +95,7 @@ Langkah backend:
 1. Validasi `X-DEVICE-ID`.
 2. Cari booth berdasarkan `boothId`, tenant token, `locationId`, dan `isActive = true`.
 3. Dalam satu transaction: lepas `X-DEVICE-ID` dari booth lain (jika perangkat pindah booth), lalu simpan `serialNumber` dan `device_token_id` baru di booth terpilih.
-4. Ambil product, frame, dan voucher aktif yang terhubung ke booth.
+4. Ambil product dan frame aktif yang terhubung ke booth. Voucher **tidak** dikirim ke desktop; pelanggan mengetik kode voucher saat membayar.
 5. Terbitkan device token (payload `type: device`, `sub` = `X-DEVICE-ID`, `tenantId`, `boothId`, `userId`, `jti`).
 
 Respons `201`:
@@ -107,7 +107,6 @@ Respons `201`:
   "data": {
     "products": [],
     "frames": [],
-    "vouchers": [],
     "encryptedTokenDevice": "<device token>"
   }
 }
@@ -115,7 +114,7 @@ Respons `201`:
 
 Nama field token adalah **`encryptedTokenDevice`**, berbeda dengan `encryptedToken` pada login.
 
-Ketiga array berisi record lengkap sesuai schema, tanpa pagination. Produk **tidak memiliki `validAtBooths`**. `price` berupa string desimal; `discountPercent` voucher berupa number. Frame mencakup normal dan custom tanpa pengecekan periode berlaku; voucher belum diperiksa tanggal berlaku atau kuotanya. Hasil install bukan keputusan bahwa voucher bisa dipakai; validasi final ada di `POST /payment`.
+Kedua array berisi record lengkap sesuai schema, tanpa pagination. Produk **tidak memiliki `validAtBooths`**. `price` berupa string desimal. Frame mencakup normal dan custom tanpa pengecekan periode berlaku.
 
 | Status | Message                                                              | Penyebab                                                    |
 | ------ | -------------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -226,10 +225,11 @@ Status hanya berpindah dari `PENDING` ke salah satu status final; update bersyar
     "midtransOrderId": "8b7c6d5e-4f3a-4b2c-9d1e-0f9e8d7c6b5a",
     "productId": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
     "frameId": "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a",
-    "voucherId": null,
+    "voucherId": "4f5a6b7c-8d9e-4f0a-9b1c-2d3e4f5a6b7c",
+    "voucherCode": "PROMO2310",
     "subtotal": "28000.00",
-    "discountAmount": "0.00",
-    "totalAmount": "28000.00",
+    "discountAmount": "2800.00",
+    "totalAmount": "25200.00",
     "paymentStatus": "PENDING",
     "qrString": "https://api.sandbox.midtrans.com/v2/qris/<transaction_id>/qr-code",
     "expiresAt": "2026-11-13T07:35:07.000Z"
@@ -241,6 +241,7 @@ Status hanya berpindah dari `PENDING` ke salah satu status final; update bersyar
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
 | `id`                                       | ID payment. Simpan di desktop untuk polling `GET /payment/:id/status`                                           |
 | `midtransOrderId`                          | `order_id` di Midtrans. Dibuat sekali per payment dan tidak pernah diganti                                      |
+| `voucherId`, `voucherCode`                 | Voucher yang dipakai, atau keduanya `null` tanpa voucher. `voucherCode` adalah snapshot kode saat payment dibuat, tidak berubah walaupun admin mengganti kode voucher |
 | `subtotal`, `discountAmount`, `totalAmount` | String desimal (`numeric(12, 2)`). Diskon = `floor(subtotal × discountPercent / 100)`                         |
 | `qrString`                                 | **URL gambar QR** dari Midtrans (`actions[generate-qr-code].url`), tampilkan dengan `<img src>`. `null` untuk payment Rp0 |
 | `expiresAt`                                | Batas waktu QR dari `expiry_time` Midtrans (WIB dikonversi ke UTC). Hanya untuk countdown; `null` untuk payment Rp0 |
@@ -261,23 +262,35 @@ Content-Type: application/json
 | Header `Idempotency-Key` | string | Wajib, UUID. Satu key = satu payment. Dibuat desktop sebelum request pertama                 |
 | Body `productId`         | string | UUID v4. Produk aktif milik tenant dan terhubung ke booth token                              |
 | Body `frameId`           | string | UUID v4. Frame aktif milik tenant dan terhubung ke booth token (periode berlaku belum dicek) |
-| Body `voucherId`         | string | Opsional, UUID v4. Voucher aktif, dalam periode berlaku, kuota tersisa, terhubung ke booth   |
+| Body `voucherCode`       | string | Opsional. Kode voucher yang diketik pelanggan. Di-trim dan diubah ke huruf besar, lalu harus 3–50 karakter `A-Z 0-9 _ -` |
 | Body `boothId`           | string | Opsional, UUID v4. Tidak dipakai untuk lookup; hanya dibandingkan saat replay                |
 
 ```json
 {
   "productId": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
   "frameId": "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a",
-  "voucherId": "4f5a6b7c-8d9e-4f0a-9b1c-2d3e4f5a6b7c"
+  "voucherCode": "promo2310"
 }
 ```
 
+Contoh di atas diterima sebagai `PROMO2310` karena DTO mengubahnya ke huruf besar. Field lama `voucherId` sudah tidak diterima (`400` karena `forbidNonWhitelisted`).
+
 Harga diambil dari database, bukan dari body. Payment dan pemakaian kuota voucher (`usedCount + 1`) disimpan dalam satu transaction **sebelum** charge dikirim ke Midtrans.
+
+Voucher dianggap bisa dipakai jika:
+
+- `voucher_code` sama dengan kode yang dikirim (setelah diubah ke huruf besar),
+- milik tenant token dan terhubung ke booth token (`voucher_booths`),
+- `isActive = true`,
+- sekarang berada di antara `validFrom` dan `validUntil` (yang `null` dianggap tanpa batas), dan
+- `quota` bernilai `null` atau `usedCount < quota`.
+
+Kode salah, nonaktif, kedaluwarsa, kuota habis, dan voucher milik booth lain sengaja dijawab dengan pesan `404` yang sama.
 
 **Request pertama (key belum pernah dipakai):**
 
-1. Validasi product, frame, dan voucher untuk booth token.
-2. Simpan payment `PENDING` dan pakai kuota voucher.
+1. Validasi product, frame, dan (jika dikirim) `voucherCode` untuk booth token.
+2. Dalam satu transaction: tambah `usedCount` voucher (hanya jika kuota masih ada), lalu simpan payment `PENDING` beserta `voucherId` dan `voucherCode`.
 3. Jika `totalAmount = 0` (voucher 100%): payment langsung `PAID`, tanpa Midtrans, `qrString` dan `expiresAt` `null`.
 4. Jika berbayar: kirim charge QRIS ke Midtrans dengan `midtransOrderId`.
 
@@ -290,7 +303,7 @@ Harga diambil dari database, bukan dari body. Payment dan pemakaian kuota vouche
 
 **Retry (key sudah pernah dipakai di booth yang sama):**
 
-Body harus sama persis dengan request pertama (`productId`, `frameId`, `voucherId`, dan `boothId` bila dikirim), jika berbeda `409 Idempotency-Key was already used with different data`. Request retry tidak membuat payment atau tagihan baru, tetapi melanjutkan payment yang ada:
+Body harus sama persis dengan request pertama (`productId`, `frameId`, `voucherCode`, dan `boothId` bila dikirim), jika berbeda `409 Idempotency-Key was already used with different data`. Request retry tidak membuat payment atau tagihan baru, tetapi melanjutkan payment yang ada:
 
 | Kondisi payment di database          | Tindakan backend                                                                                                                         |
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -308,10 +321,10 @@ Error:
 | Status | Message                                                     | Penyebab                                                        |
 | ------ | ----------------------------------------------------------- | --------------------------------------------------------------- |
 | 400    | `Idempotency-Key must be a valid UUID`                      | Header tidak ada / bukan UUID                                   |
-| 400    | Array pesan validasi                                        | Body tidak sesuai DTO                                           |
+| 400    | Array pesan validasi                                        | Body tidak sesuai DTO, termasuk format `voucherCode` (`Voucher code must be between 3 and 50 characters`, `Voucher code can only contain uppercase letters, numbers, underscores, and hyphens`) |
 | 404    | `Product is not available at this booth`                    | Product tidak aktif / bukan milik tenant / tidak di booth       |
 | 404    | `Frame is not available at this booth`                      | Frame tidak aktif / bukan milik tenant / tidak di booth         |
-| 404    | `Voucher is not available, expired, or out of quota`        | Voucher tidak bisa dipakai                                      |
+| 404    | `Voucher is not available, expired, or out of quota`        | Kode tidak ditemukan, nonaktif, di luar periode, kuota habis, atau tidak berlaku di booth ini |
 | 409    | `Voucher is no longer available`                            | Kuota habis di antara validasi dan penyimpanan                  |
 | 409    | `Idempotency-Key was already used with different data`      | Key dipakai ulang dengan body berbeda                           |
 | 502    | `Payment gateway returned inconsistent transaction data`    | `order_id`/nominal dari Midtrans tidak cocok (retry); perlu cek manual |
@@ -354,7 +367,8 @@ Sukses: `200`, `data: { "received": true }`. Selain `200`, Midtrans akan mengiri
 
 ### Panduan integrasi desktop — payment
 
-1. **Sebelum** `POST /payment`, buat `Idempotency-Key` (UUID) dan simpan bersama body ke penyimpanan lokal Electron.
+1. **Sebelum** `POST /payment`, buat `Idempotency-Key` (UUID) dan simpan bersama body ke penyimpanan lokal Electron. Jika pelanggan memasukkan voucher, kirim apa adanya di `voucherCode`; tidak perlu mengubah huruf besar/kecil di desktop.
+   - `404 Voucher is not available...` → tampilkan "Kode voucher tidak valid", biarkan pelanggan mengganti atau menghapus kode, lalu kirim dengan **Idempotency-Key baru** (body berubah).
 2. Kirim `POST /payment`. Jika `503`, ulangi dengan key **dan body yang sama** memakai backoff (misalnya 1s → 2s → 4s → 8s, maksimal beberapa kali).
 3. Simpan `data.id`. Tampilkan QR dari `qrString` dan countdown dari `expiresAt`.
 4. Polling `GET /payment/{id}/status` setiap 3–5 detik. Jadwalkan panggilan berikutnya **setelah** respons sebelumnya selesai; perlambat interval jika error.
@@ -591,13 +605,18 @@ Rencana yang sudah dibahas (belum diimplementasikan):
 | Bagian               | Kondisi saat ini dan dampaknya |
 | -------------------- | ------------------------------ |
 | Install: device token | `device_token_id` menyimpan `jti` apa adanya. Helper `hashToken` (HMAC-SHA256) sudah ada di `src/common/utils/encrypt.ts` tetapi belum dipakai saat menyimpan maupun memeriksa token |
-| Install: katalog     | Frame tidak dicek periode berlaku, voucher tidak dicek tanggal/kuota, product tidak memiliki `validAtBooths` |
+| Install: katalog     | Frame tidak dicek periode berlaku, product tidak memiliki `validAtBooths` |
 | Sync frame: per tenant | Flag `catalogues.frame_sync_at` satu untuk seluruh tenant. Booth pertama yang polling me-reset flag, sehingga booth lain di tenant yang sama tidak pernah menerima perubahan. Perlu flag per booth (misalnya `booths.frame_sync_pending`) |
 | Sync frame: respons hilang | Flag sudah di-reset sebelum desktop menerima respons. Jika respons gagal sampai, perubahan tidak dikirim ulang; desktop perlu mengambil katalog penuh saat start |
 | Sync frame: cakupan  | Hanya create frame dan PATCH status frame yang menyalakan flag. Perubahan relasi booth frame di luar create belum ada endpointnya. Product dan voucher belum punya endpoint sync |
 | Sync frame: query tambahan | Service masih memvalidasi `X-DEVICE-ID` dan mencari booth sebelum sync, padahal guard sudah memeriksa keduanya; satu query tambahan per polling |
 | Payment: QR          | `qrString` berisi URL gambar dari `actions` Midtrans. Jika jawaban Midtrans tidak menyertakan `actions` (kemungkinan pada Status API saat recovery), `qrString` tersimpan `null` sehingga retry terus mendapat `503` sampai QR kedaluwarsa                                                               |
 | Payment: payment macet | Belum ada endpoint pembatalan maupun job rekonsiliasi. Payment `PENDING` yang ditinggalkan saat Midtrans tidak bisa dihubungi tetap menahan kuota voucher sampai webhook Midtrans datang                                                                                                                  |
+| Payment: kuota voucher lintas tenant | `createPending` dan `markFailed` menambah/mengurangi `usedCount` dengan `WHERE voucher_code = ?` **tanpa filter tenant**. Kode voucher hanya unik per tenant, sehingga kode yang sama di tenant lain ikut berubah kuotanya. Seharusnya memakai `voucher_id`, yang sudah tersimpan di payment |
+| Payment: huruf besar/kecil voucher | `findVoucher` membandingkan `voucher_code` apa adanya, sedangkan DTO selalu mengirim huruf besar. Voucher yang tersimpan dengan huruf kecil (DTO create voucher belum meng-uppercase) tidak pernah cocok, dan index `UPPER(voucher_code)` tidak terpakai |
+| Payment: data lama voucher | Migration `puzzling_big_bertha` menambah kembali `voucher_id` tanpa backfill. Payment yang dibuat sebelumnya punya `voucher_id = null`, dan `voucher_code`-nya bisa berisi UUID dari migration rename sebelumnya |
+| Payment: constraint | `payment_status`, `sub_total`, `total_amount`, `currency`, dan `idempotency_key` masih nullable tanpa check constraint. Belum ada index `(booth_id, created_at)`, `(tenant_id, created_at)`, maupun `voucher_id` |
+| Payment: hapus data induk | Foreign key booth, product, frame, dan voucher memakai `ON DELETE RESTRICT`. Hard delete data yang sudah dipakai payment ditolak database (`23503`); gunakan `isActive = false` |
 | Payment: idempotency | Kolom `idempotency_key` unik global, sedangkan lookup per tenant + booth. Key yang sama dari booth lain menghasilkan `500`, bukan replay atau `409`                                                                                                                                                        |
 | Payment: webhook     | Webhook belum memakai logika status bersama dengan polling/retry: `settlement` untuk payment yang sudah `FAILED`/`EXPIRED` tidak dicatat sebagai kasus review manual, dan nominal tidak cocok menghasilkan `400`                                                                                          |
 | Payment: endpoint status | Message sukses masih `Test get status`, controller masih mencetak `console.log`, belum ada `Cache-Control: no-store` maupun rate limit per device                                                                                                                                                    |
