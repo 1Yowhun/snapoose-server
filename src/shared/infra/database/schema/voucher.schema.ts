@@ -3,6 +3,7 @@ import {
   check,
   decimal,
   integer,
+  pgEnum,
   pgSequence,
   pgTable,
   primaryKey,
@@ -21,6 +22,11 @@ export const voucherCodeSeq = pgSequence('voucher_code_seq', {
   startWith: 1,
   increment: 1,
 });
+
+export const voucherTypeEnum = pgEnum('voucher_type', [
+  'EVENT',
+  'COMPENSATION',
+]);
 
 export const vouchers = pgTable(
   'vouchers',
@@ -43,6 +49,7 @@ export const vouchers = pgTable(
     quota: integer('quota'),
     usedCount: integer('used_count').default(0).notNull(),
     isActive: boolean('is_active').notNull().default(false),
+    voucherType: voucherTypeEnum(),
 
     validFrom: timestamp('valid_from', { precision: 0, withTimezone: true }),
     validUntil: timestamp('valid_until', { precision: 0, withTimezone: true }),
