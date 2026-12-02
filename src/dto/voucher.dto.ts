@@ -15,6 +15,7 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsUUID,
+  Equals,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import {
@@ -54,6 +55,12 @@ export class CreateVoucherDto {
   })
   @IsUUID('4', { each: true, message: 'Each Booth ID must be a valid UUID' })
   boothIds: string[];
+
+  @IsString()
+  @Equals('EVENT', {
+    message: 'Invalid voucher type',
+  })
+  voucherType: 'EVENT';
 
   @IsDateString(
     { strict: true, strictSeparator: true },
