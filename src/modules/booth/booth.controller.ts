@@ -12,7 +12,11 @@ import {
 import { CurrentUser } from '../../common/decorators/currentUser.decorator.js';
 import { RequestUser } from '../../entity/requestUser.entity.js';
 import { BoothService } from './booth.service.js';
-import { CreateBoothDto, FilterBoothDto } from '../../dto/booth.dto.js';
+import {
+  CreateBoothDto,
+  FilterBoothDto,
+  PatchBoothDto,
+} from '../../dto/booth.dto.js';
 import { ResponseMessage } from '../../common/decorators/metadata.decorator.js';
 import { SetActiveDto } from '../../dto/setActive.dto.js';
 
@@ -42,20 +46,15 @@ export class BoothController {
     return await this.boothService.getBoothList(user.tenantId, filter);
   }
 
-  @Patch(':id/status')
+  @Patch(':id')
   @ResponseMessage('Booth status updated successfully')
   @Header('content-type', 'application/json')
   async updateBoothStatuses(
     @CurrentUser()
     user: RequestUser,
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() dto: SetActiveDto,
+    @Body() dto: PatchBoothDto,
   ) {
-    await this.boothService.updateBoothStatus(
-      user.tenantId,
-      id,
-      dto.isActive,
-      user.sub,
-    );
+    await this.boothService.updateData(user.tenantId, id, dto, user.sub);
   }
 }

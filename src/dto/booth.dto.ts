@@ -1,5 +1,9 @@
 import { Transform } from 'class-transformer';
-import { toArray, toNumber, trimString } from '../common/validation/transforms.js';
+import {
+  toArray,
+  toNumber,
+  trimString,
+} from '../common/validation/transforms.js';
 import {
   IsString,
   IsNotEmpty,
@@ -13,7 +17,9 @@ import {
   IsInt,
   Min,
   Max,
+  IsBoolean,
 } from 'class-validator';
+import { PartialType } from '@nestjs/mapped-types';
 
 export class CreateBoothDto {
   @IsUUID('4', { message: 'Location ID must be a valid UUID v4' })
@@ -25,13 +31,6 @@ export class CreateBoothDto {
   @IsNotEmpty({ message: 'Name is required' })
   @MaxLength(100, { message: 'Name must not exceed 100 characters' })
   name: string;
-
-  @IsOptional()
-  @Transform(trimString)
-  @IsString({ message: 'Serial number must be a string' })
-  @IsNotEmpty({ message: 'Serial number must not be empty' })
-  @MaxLength(50, { message: 'Serial number must not exceed 50 characters' })
-  serialNumber?: string | null;
 }
 
 export class FilterBoothDto {
@@ -68,4 +67,10 @@ export class FilterBoothDto {
   @Min(1, { message: 'Limit must be greater than or equal to 1' })
   @Max(20, { message: 'Limit must not exceed 20' })
   limit? = 20;
+}
+
+export class PatchBoothDto extends PartialType(CreateBoothDto) {
+  @IsOptional()
+  @IsBoolean({ message: 'isActive must be a boolean' })
+  isActive?: boolean;
 }
