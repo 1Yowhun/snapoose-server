@@ -12,6 +12,7 @@ import {
 import {
   CreateLocationDto,
   FilterLocationDto,
+  PatchLocationDto,
 } from '../../dto/location.dto.js';
 import { CurrentUser } from '../../common/decorators/currentUser.decorator.js';
 import { RequestUser } from '../../entity/requestUser.entity.js';
@@ -46,16 +47,16 @@ export class LocationController {
   }
 
   @ResponseMessage('Location status updated successfully')
-  @Patch(':id/status')
+  @Patch(':id')
   async setActive(
     @CurrentUser() user: RequestUser,
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() dto: SetActiveDto,
+    @Body() dto: PatchLocationDto,
   ) {
-    return await this.locationService.setActive(
+    return await this.locationService.updateLocationData(
       user.tenantId,
       id,
-      dto.isActive,
+      dto,
       user.sub,
     );
   }

@@ -7,9 +7,12 @@ import {
   Min,
   Max,
   ValidateIf,
+  IsOptional,
+  IsBoolean,
 } from 'class-validator';
 import { toNumber, trimString } from '../common/validation/transforms.js';
 import { SetActiveDto } from './setActive.dto.js';
+import { PartialType } from '@nestjs/mapped-types';
 
 export class CreateLocationDto {
   @Transform(trimString)
@@ -42,3 +45,9 @@ export class FilterLocationDto {
 }
 
 export class SetLocationActiveDto extends SetActiveDto {}
+
+export class PatchLocationDto extends PartialType(CreateLocationDto) {
+  @IsOptional()
+  @IsBoolean({ message: 'isActive must be a boolean' })
+  isActive?: boolean;
+}

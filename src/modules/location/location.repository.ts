@@ -7,13 +7,11 @@ import {
 import { DRIZZLE } from '../../shared/infra/database/drizzle.factory.js';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { and, asc, count, desc, eq } from 'drizzle-orm';
-import { FilterLocationDto } from '../../dto/location.dto.js';
+import { FilterLocationDto, PatchLocationDto } from '../../dto/location.dto.js';
 import { PaginatedResult } from '../../common/interface/pagination.interface.js';
 
 export class LocationRepository {
-  constructor(
-    @Inject(DRIZZLE) private readonly db: NodePgDatabase,
-  ) {}
+  constructor(@Inject(DRIZZLE) private readonly db: NodePgDatabase) {}
 
   async create(data: NewLocation) {
     return await this.db.insert(locations).values(data);
@@ -65,15 +63,15 @@ export class LocationRepository {
     return row ?? null;
   }
 
-  async updateActive(
+  async updateData(
     tenantId: string,
     id: string,
-    isActive: boolean,
+    data: PatchLocationDto,
     userId: string,
   ) {
     await this.db
       .update(locations)
-      .set({ isActive, updatedAt: new Date(), updatedBy: userId })
+      .set({ ...data, updatedAt: new Date(), updatedBy: userId })
       .where(and(eq(locations.tenantId, tenantId), eq(locations.id, id)));
   }
 
