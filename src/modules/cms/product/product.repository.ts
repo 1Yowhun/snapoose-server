@@ -1,4 +1,9 @@
-import { HttpException, Inject, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  Inject,
+  NotFoundException,
+} from '@nestjs/common';
 import { DRIZZLE } from '../../../shared/infra/database/drizzle.factory.js';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
@@ -8,7 +13,7 @@ import {
   products,
 } from '../../../shared/infra/database/schema/product.schema.js';
 import { SQL, and, count, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
-import { FilterProductDto } from '../../../dto/product.dto.js';
+import { FilterProductDto, PatchProductDto } from '../../../dto/product.dto.js';
 import { PaginatedResult } from '../../../common/interface/pagination.interface.js';
 import { booths } from '../../../shared/infra/database/schema/booth.schema.js';
 import { catalogues } from '../../../shared/infra/database/schema/catalogue.schema.js';
@@ -71,30 +76,78 @@ export class ProductRepository {
     const [row] = await this.db
       .select()
       .from(products)
-      .where(and(eq(products.tenantId, tenantId), eq(products.id, id)))
-      .limit(1);
+      .leftJoin(productBooths, eq(products.id, productBooths.productId))
+      .where(and(eq(products.tenantId, tenantId), eq(products.id, id)));
     return row ?? null;
   }
 
-  async updateActive(
+  async updateProduct(
     tenantId: string,
     id: string,
-    isActive: boolean,
+    data: PatchProductDto,
     userId: string,
   ) {
-    await Promise.all([
-      this.db
-        .update(products)
-        .set({ isActive, updatedAt: new Date(), updatedBy: userId })
-        .where(and(eq(products.tenantId, tenantId), eq(products.id, id))),
-      this.db
-        .insert(catalogues)
-        .values({ tenantId: tenantId, productSync: sql`now()` })
-        .onConflictDoUpdate({
-          target: catalogues.tenantId,
-          set: { productSync: sql`now()` },
-        }),
-    ]);
+    const { boothIds, ...productData } = data;
+    return this.db.transaction(async (tx) => {
+      if (boothIds !== undefined && boothIds.length > 0) {
+        const uniqueBoothIds = [...new Set(boothIds)];
+        const validBooths = await tx
+          .select({ id: booths.id })
+          .from(booths)
+          .where(
+            and(
+              eq(booths.tenantId, tenantId),
+              inArray(booths.id, uniqueBoothIds),
+            ),
+          );
+        if (validBooths.length !== uniqueBoothIds.length) {
+          throw new BadRequestException(
+            'One or more booths were not found or do not belong to this tenant',
+          );
+        }
+
+        let updatedProduct;
+        if (Object.keys(productData).length > 0) {
+          [updatedProduct] = await tx
+            .update(products)
+            .set({ ...productData, updatedBy: userId })
+            .where(and(eq(products.tenantId, tenantId), eq(products.id, id)))
+            .returning();
+          await tx
+            .insert(catalogues)
+            .values({ tenantId: tenantId, productSync: sql`now()` })
+            .onConflictDoUpdate({
+              target: catalogues.tenantId,
+              set: { productSync: sql`now()` },
+            });
+        } else {
+          // Jika request PATCH hanya mengirim { boothIds: [...] } tanpa mengubah nama/harga produk
+          [updatedProduct] = await tx
+            .select()
+            .from(products)
+            .where(and(eq(products.tenantId, tenantId), eq(products.id, id)))
+            .limit(1);
+        }
+
+        if (!updatedProduct) {
+          throw new NotFoundException('Product not found');
+        }
+        if (boothIds !== undefined) {
+          await tx.delete(productBooths).where(eq(productBooths.productId, id));
+
+          const uniqueBoothIds = [...new Set(boothIds)];
+          if (uniqueBoothIds.length > 0) {
+            await tx.insert(productBooths).values(
+              uniqueBoothIds.map((boothId) => ({
+                productId: id,
+                boothId,
+              })),
+            );
+          }
+        }
+        return updatedProduct;
+      }
+    });
   }
 
   async getAllProductList(

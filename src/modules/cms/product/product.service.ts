@@ -6,6 +6,7 @@ import {
 import {
   CreateProductDto,
   FilterProductDto,
+  PatchProductDto,
 } from '../../../dto/product.dto.js';
 import { AppLogger } from '../../../common/logger.service.js';
 import { ProductRepository } from './product.repository.js';
@@ -21,13 +22,13 @@ export class ProductService {
     const { boothIds, ...productDetails } = data;
     const newProductData = {
       ...productDetails,
-      tenantId: tenantId, 
+      tenantId: tenantId,
       createdBy: userId,
       updatedBy: userId,
     };
     const product = await this.productRepository.createProduct(
       { ...newProductData },
-      boothIds
+      boothIds,
     );
     this.logger.log(
       `Product created: productId=${product.id} tenantId=${tenantId} userId=${userId}`,
@@ -36,23 +37,23 @@ export class ProductService {
     return product;
   }
 
-  async setActive(
+  async updateData(
     tenantId: string,
     id: string,
-    isActive: boolean,
+    data: PatchProductDto,
     userId: string,
   ) {
     const product = await this.productRepository.getProductById(tenantId, id);
     if (!product) throw new NotFoundException('Product not found');
 
-    const productUpdate = await this.productRepository.updateActive(
+    const productUpdate = await this.productRepository.updateProduct(
       tenantId,
       id,
-      isActive,
+      data,
       userId,
     );
     this.logger.log(
-      `Product status updated: productId=${id} tenantId=${tenantId} userId=${userId} isActive=${isActive}`,
+      `Product data updated: productId=${id} by  userId=${userId}`,
       ProductService.name,
     );
     return productUpdate;
