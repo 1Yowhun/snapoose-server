@@ -3,7 +3,7 @@ import { DRIZZLE } from './shared/infra/database/drizzle.factory.js';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { and, eq, inArray, ne, notInArray } from 'drizzle-orm';
 import {
-  frameBooths,
+  productFrames,
   frames,
 } from './shared/infra/database/schema/frame.schema.js';
 import {
@@ -16,6 +16,7 @@ import {
 } from './shared/infra/database/schema/voucher.schema.js';
 import { booths } from './shared/infra/database/schema/booth.schema.js';
 import { catalogues } from './shared/infra/database/schema/catalogue.schema.js';
+import { DbOrTx } from './shared/infra/database/types.js';
 
 export class AppRepository {
   constructor(@Inject(DRIZZLE) private readonly db: NodePgDatabase) {}
@@ -108,59 +109,61 @@ export class AppRepository {
           and(
             eq(frames.tenantId, tenantId),
             eq(frames.isActive, true),
-            inArray(
-              frames.id,
-              tx
-                .select({ frameId: frameBooths.frameId })
-                .from(frameBooths)
-                .where(eq(frameBooths.boothId, boothId)),
-            ),
+            inArray(frames.id, this.frameIdsForBooth(tx, tenantId, boothId)),
           ),
         );
     });
   }
 
   async getDataByBooth(tenantId: string, boothId: string) {
-    const [availableProducts, availableFrames] =
-      await Promise.all([
-        this.db
-          .select()
-          .from(products)
-          .where(
-            and(
-              eq(products.tenantId, tenantId),
-              eq(products.isActive, true),
-              inArray(
-                products.id,
-                this.db
-                  .select({ productId: productBooths.productId })
-                  .from(productBooths)
-                  .where(eq(productBooths.boothId, boothId)),
-              ),
+    const [availableProducts, availableFrames] = await Promise.all([
+      this.db
+        .select()
+        .from(products)
+        .where(
+          and(
+            eq(products.tenantId, tenantId),
+            eq(products.isActive, true),
+            inArray(
+              products.id,
+              this.db
+                .select({ productId: productBooths.productId })
+                .from(productBooths)
+                .where(eq(productBooths.boothId, boothId)),
             ),
           ),
+        ),
 
-        this.db
-          .select()
-          .from(frames)
-          .where(
-            and(
-              eq(frames.tenantId, tenantId),
-              eq(frames.isActive, true),
-              inArray(
-                frames.id,
-                this.db
-                  .select({ frameId: frameBooths.frameId })
-                  .from(frameBooths)
-                  .where(eq(frameBooths.boothId, boothId)),
-              ),
-            ),
+      this.db
+        .select()
+        .from(frames)
+        .where(
+          and(
+            eq(frames.tenantId, tenantId),
+            eq(frames.isActive, true),
+            inArray(frames.id, this.frameIdsForBooth(this.db, tenantId, boothId)),
           ),
-      ]);
+        ),
+    ]);
 
     return {
       products: availableProducts,
       frames: availableFrames,
     };
+  }
+
+  private frameIdsForBooth(db: DbOrTx, tenantId: string, boothId: string) {
+    return db
+      .select({ frameId: productFrames.frameId })
+      .from(productFrames)
+      .innerJoin(products, eq(products.id, productFrames.productId))
+      .innerJoin(productBooths, eq(productBooths.productId, products.id))
+      .where(
+        and(
+          eq(productBooths.boothId, boothId),
+          eq(products.tenantId, tenantId),
+          eq(products.isActive, true),
+        ),
+      );
   }
 }

@@ -13,7 +13,7 @@ import {
   products,
 } from '../../shared/infra/database/schema/product.schema.js';
 import {
-  frameBooths,
+  productFrames,
   frames,
 } from '../../shared/infra/database/schema/frame.schema.js';
 import {
@@ -106,7 +106,7 @@ export class PaymentRepository {
     return data ?? null;
   }
 
-  async findFrame(tenantId: string, boothId: string, frameId: string) {
+  async findFrame(tenantId: string, productId: string, frameId: string) {
     const [data] = await this.db
       .select({
         id: frames.id,
@@ -116,10 +116,10 @@ export class PaymentRepository {
       })
       .from(frames)
       .innerJoin(
-        frameBooths,
+        productFrames,
         and(
-          eq(frameBooths.frameId, frames.id),
-          eq(frameBooths.boothId, boothId),
+          eq(productFrames.frameId, frames.id),
+          eq(productFrames.productId, productId),
         ),
       )
       .where(
