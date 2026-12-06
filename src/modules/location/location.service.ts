@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { AppLogger } from '../../common/logger.service.js';
-import { CreateLocationDto, FilterLocationDto } from '../../dto/location.dto.js';
+import { CreateLocationDto, FilterLocationDto, PatchLocationDto } from '../../dto/location.dto.js';
 import { LocationRepository } from './location.repository.js';
 import { RequestUser } from '../../entity/requestUser.entity.js';
 
@@ -46,26 +46,26 @@ export class LocationService {
     return location;
   }
 
-  async setActive(
+  async updateLocationData(
     tenantId: string,
     id: string,
-    isActive: boolean,
+    data: PatchLocationDto,
     userId: string,
   ) {
     const location = await this.getById(tenantId, id);
-    if (isActive && !location.storeName && !location.street) {
+    if (data.isActive && !location.storeName && !location.street) {
       throw new BadRequestException(
         'Complete the location details before activating it',
       );
     }
-    const locationUpdate = await this.locationRepository.updateActive(
+    const locationUpdate = await this.locationRepository.updateData(
       tenantId,
       id,
-      isActive,
+      data,
       userId,
     );
     this.logger.log(
-      `Location status updated: locationId=${id} tenantId=${tenantId} userId=${userId} isActive=${isActive}`,
+      `Location data ${id} has been updated by userId=${userId}`,
       LocationService.name,
     );
     return locationUpdate;

@@ -1,6 +1,6 @@
 # Snapoose Pro — API Documentation
 
-Dokumentasi REST API backend Snapoose Pro, ditulis berdasarkan controller, DTO, service, repository, dan schema saat ini. Diperbarui pada **30 November 2026**.
+Dokumentasi REST API backend Snapoose Pro, ditulis berdasarkan controller, DTO, service, repository, dan schema saat ini. Diperbarui pada **6 Desember 2026**.
 
 Dokumentasi dipecah sesuai aplikasi yang memanggilnya:
 
@@ -100,18 +100,19 @@ Error internal: `{ "statusCode": 500, "message": "Internal server error" }`. Di 
 | POST   | `/location`                                       | User token        | Dashboard | Dashboard |
 | GET    | `/location`                                       | User token        | Dashboard | Dashboard |
 | GET    | `/location/dropdown`                              | User token        | Dashboard | Dashboard |
-| PATCH  | `/location/:id/status`                            | User token        | Dashboard | Dashboard |
+| PATCH  | `/location/:id`                                   | User token        | Dashboard | Dashboard |
 | POST   | `/booth`                                          | User token        | Dashboard | Dashboard |
 | GET    | `/booth`                                          | User token        | Dashboard | Dashboard |
-| PATCH  | `/booth/:id/status`                               | User token        | Dashboard | Dashboard |
+| PATCH  | `/booth/:id`                                      | User token        | Dashboard | Dashboard |
 | POST   | `/frame`                                          | User token        | Dashboard | Dashboard |
 | POST   | `/frame/custom-frame`                             | User token        | Dashboard | Dashboard |
 | GET    | `/frame`                                          | User token        | Dashboard | Dashboard |
 | GET    | `/frame/custom-frame`                             | User token        | Dashboard | Dashboard |
-| PATCH  | `/frame/:id/status`                               | User token        | Dashboard | Dashboard |
+| PATCH  | `/frame/:id`                                      | User token        | Dashboard | Dashboard |
+| PATCH  | `/frame/custom-frame/:id`                         | User token        | Dashboard | Dashboard |
 | POST   | `/product`                                        | User token        | Dashboard | Dashboard |
 | GET    | `/product`                                        | User token        | Dashboard | Dashboard |
-| PATCH  | `/product/:id/status`                             | User token        | Dashboard | Dashboard |
+| PATCH  | `/product/:id`                                    | User token        | Dashboard | Dashboard |
 | POST   | `/voucher`                                        | User token        | Dashboard | Dashboard |
 | GET    | `/voucher`                                        | User token        | Dashboard | Dashboard |
 | PATCH  | `/voucher/:id/status`                             | User token        | Dashboard | Dashboard |
@@ -126,4 +127,6 @@ Error internal: `{ "statusCode": 500, "message": "Internal server error" }`. Di 
 | GET    | `/public/sessions/:token`                         | Public (token)    | Download page | Public |
 | GET    | `/public/sessions/:token/media/:mediaId/download` | Public (token)    | Download page | Public |
 
-Belum tersedia: `PUT /voucher/:id`, refresh token, logout, hapus resource, GET tenant, pembatalan payment, penutupan session `STARTED` yang tertinggal, `GET /session/active`, dan pembuatan ulang QR download.
+Relasi katalog: product ↔ booth (`product_booths`) dan frame ↔ product (`product_frames`), keduanya many-to-many. Frame tampil di booth lewat product; tabel `frame_booths` sudah dihapus.
+
+Belum tersedia: `GET /frame/:id`, `PUT /voucher/:id`, refresh token, logout, hapus resource, GET tenant, pembatalan payment, penutupan session `STARTED` yang tertinggal, `GET /session/active`, dan pembuatan ulang QR download.

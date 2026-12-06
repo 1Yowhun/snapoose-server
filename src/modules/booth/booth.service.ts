@@ -1,14 +1,16 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { AppLogger } from '../../common/logger.service.js';
-import { CreateBoothDto, FilterBoothDto } from '../../dto/booth.dto.js';
+import {
+  CreateBoothDto,
+  FilterBoothDto,
+  PatchBoothDto,
+} from '../../dto/booth.dto.js';
 import { BoothRepository } from './booth.repository.js';
-import { TenantRepository } from '../tenant/tenant.repository.js';
 
 @Injectable()
 export class BoothService {
   constructor(
     private readonly logger: AppLogger,
-    private readonly tenantRepository: TenantRepository,
     private readonly boothRepository: BoothRepository,
   ) {}
 
@@ -41,22 +43,22 @@ export class BoothService {
     return booth;
   }
 
-  async updateBoothStatus(
+  async updateData(
     tenantId: string,
     id: string,
-    isActive: boolean,
+    dto: PatchBoothDto,
     userId: string,
   ) {
-    const booth = await this.boothRepository.updateStatus(
+    const booth = await this.boothRepository.updateBooth(
       tenantId,
       id,
-      isActive,
+      dto,
       userId,
     );
     if (!booth) throw new NotFoundException('Booth not found');
 
     this.logger.log(
-      `Booth status updated: boothId=${id} tenantId=${tenantId} userId=${userId} isActive=${booth.isActive}`,
+      `Booth data updated: boothId=${id} by userId=${userId} `,
       BoothService.name,
     );
     return booth;

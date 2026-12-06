@@ -49,7 +49,7 @@ export class PaymentService {
     if (existing) return this.replay(existing, dto);
 
     const [frame, product, voucher] = await Promise.all([
-      this.paymentRepository.findFrame(tenantId, boothId, dto.frameId),
+      this.paymentRepository.findFrame(tenantId, dto.productId, dto.frameId),
       this.paymentRepository.findProduct(tenantId, boothId, dto.productId),
       dto.voucherCode
         ? this.paymentRepository.findVoucher(tenantId, boothId, dto.voucherCode)
@@ -58,7 +58,7 @@ export class PaymentService {
     if (!product)
       throw new NotFoundException('Product is not available at this booth');
     if (!frame)
-      throw new NotFoundException('Frame is not available at this booth');
+      throw new NotFoundException('Frame is not available for this product');
     if (dto.voucherCode && !voucher)
       throw new NotFoundException(
         'Voucher is not available, expired, or out of quota',

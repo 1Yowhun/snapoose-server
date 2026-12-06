@@ -1,4 +1,9 @@
-import { HttpException, Inject, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  Inject,
+  NotFoundException,
+} from '@nestjs/common';
 import { DRIZZLE } from '../../../shared/infra/database/drizzle.factory.js';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
@@ -8,10 +13,11 @@ import {
   products,
 } from '../../../shared/infra/database/schema/product.schema.js';
 import { SQL, and, count, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
-import { FilterProductDto } from '../../../dto/product.dto.js';
+import { FilterProductDto, PatchProductDto } from '../../../dto/product.dto.js';
 import { PaginatedResult } from '../../../common/interface/pagination.interface.js';
 import { booths } from '../../../shared/infra/database/schema/booth.schema.js';
 import { catalogues } from '../../../shared/infra/database/schema/catalogue.schema.js';
+import { markFrameSync, markProductSync } from '../../../shared/infra/database/catalogue-sync.js';
 
 type BoothSummary = { id: string; name: string };
 export type ProductWithBooths = Product & { validAtBooths: BoothSummary[] };
@@ -71,30 +77,54 @@ export class ProductRepository {
     const [row] = await this.db
       .select()
       .from(products)
-      .where(and(eq(products.tenantId, tenantId), eq(products.id, id)))
-      .limit(1);
+      .leftJoin(productBooths, eq(products.id, productBooths.productId))
+      .where(and(eq(products.tenantId, tenantId), eq(products.id, id)));
     return row ?? null;
   }
 
-  async updateActive(
-    tenantId: string,
-    id: string,
-    isActive: boolean,
-    userId: string,
-  ) {
-    await Promise.all([
-      this.db
+  async updateProduct(tenantId: string, id: string, data: PatchProductDto, userId: string) {
+    const { boothIds, ...productData } = data;
+    const uniqueBoothIds = boothIds ? [...new Set(boothIds)] : undefined;
+    const hasProductChanges = Object.keys(productData).length > 0;
+
+    return this.db.transaction(async (tx) => {
+      if (uniqueBoothIds?.length) {
+        const validBooths = await tx
+          .select({ id: booths.id })
+          .from(booths)
+          .where(and(eq(booths.tenantId, tenantId), inArray(booths.id, uniqueBoothIds)));
+        if (validBooths.length !== uniqueBoothIds.length) {
+          throw new BadRequestException(
+            'One or more booths were not found or do not belong to this tenant',
+          );
+        }
+      }
+
+      const [updatedProduct] = await tx
         .update(products)
-        .set({ isActive, updatedAt: new Date(), updatedBy: userId })
-        .where(and(eq(products.tenantId, tenantId), eq(products.id, id))),
-      this.db
-        .insert(catalogues)
-        .values({ tenantId: tenantId, productSync: sql`now()` })
-        .onConflictDoUpdate({
-          target: catalogues.tenantId,
-          set: { productSync: sql`now()` },
-        }),
-    ]);
+        .set({ ...productData, updatedBy: userId })
+        .where(and(eq(products.tenantId, tenantId), eq(products.id, id)))
+        .returning();
+      if (!updatedProduct) throw new NotFoundException('Product not found');
+
+      if (uniqueBoothIds !== undefined) {
+        await tx.delete(productBooths).where(eq(productBooths.productId, id));
+        if (uniqueBoothIds.length > 0) {
+          await tx.insert(productBooths).values(
+            uniqueBoothIds.map((boothId) => ({ productId: id, boothId })),
+          );
+        }
+      }
+
+      if (hasProductChanges || uniqueBoothIds !== undefined) {
+        await markProductSync(tx, tenantId);
+      }
+      if (uniqueBoothIds !== undefined || productData.isActive !== undefined) {
+        await markFrameSync(tx, tenantId);
+      }
+
+      return updatedProduct;
+    });
   }
 
   async getAllProductList(

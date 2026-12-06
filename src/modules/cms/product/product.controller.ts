@@ -13,6 +13,7 @@ import { ProductService } from './product.service.js';
 import {
   CreateProductDto,
   FilterProductDto,
+  PatchProductDto,
 } from '../../../dto/product.dto.js';
 import { RequestUser } from '../../../entity/requestUser.entity.js';
 import { CurrentUser } from '../../../common/decorators/currentUser.decorator.js';
@@ -35,16 +36,16 @@ export class ProductController {
   }
 
   @ResponseMessage('Product status updated successfully')
-  @Patch(':id/status')
-  async setActive(
+  @Patch(':id')
+  async updateProduct(
     @CurrentUser() user: RequestUser,
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() dto: SetActiveDto,
+    @Body() dto: PatchProductDto,
   ) {
-    return await this.productService.setActive(
+    return await this.productService.updateData(
       user.tenantId,
       id,
-      dto.isActive,
+      dto,
       user.sub,
     );
   }

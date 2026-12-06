@@ -18,10 +18,11 @@ import {
   CreateCustomFrameDto,
   CreateFrameDto,
   FilterFrameDto,
+  PatchCustomFrameDto,
+  PatchFrameDto,
 } from '../../../dto/frame.dto.js';
 import { FrameFileValidationPipe } from '../../../common/pipe/file.pipe.js';
 import { ResponseMessage } from '../../../common/decorators/metadata.decorator.js';
-import { SetActiveDto } from '../../../dto/setActive.dto.js';
 
 @Controller('frame')
 export class FrameController {
@@ -75,18 +76,35 @@ export class FrameController {
     );
   }
 
-  @ResponseMessage('Frame status updated successfully')
-  @Patch(':id/status')
-  async setActive(
+  @ResponseMessage('Frame data has been updated successfully')
+  @Patch(':id')
+  async patchFrame(
     @CurrentUser() user: RequestUser,
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() dto: SetActiveDto,
+    @Body() dto: PatchFrameDto,
   ) {
-    return await this.frameService.patchVoucherActive(
+    return await this.frameService.updateData(
       user.tenantId,
       id,
-      dto.isActive,
+      dto,
       user.sub,
+      'BASIC',
+    );
+  }
+
+  @ResponseMessage('Frame data has been updated successfully')
+  @Patch('/custom-frame/:id')
+  async patchCustomFrame(
+    @CurrentUser() user: RequestUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: PatchCustomFrameDto,
+  ) {
+    return await this.frameService.updateData(
+      user.tenantId,
+      id,
+      dto,
+      user.sub,
+      'CUSTOM',
     );
   }
 }

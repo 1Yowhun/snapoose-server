@@ -14,6 +14,8 @@ import {
   ArrayMinSize,
   ValidateNested,
   ArrayUnique,
+  IsOptional,
+  IsBoolean,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import {
@@ -21,6 +23,7 @@ import {
   toNumber,
   trimString,
 } from '../common/validation/transforms.js';
+import { PartialType } from '@nestjs/mapped-types';
 
 export class CreateProductDto {
   @Transform(trimString)
@@ -95,4 +98,15 @@ export class FilterProductDto {
   @Min(1, { message: 'Limit must be greater than or equal to 1' })
   @Max(20, { message: 'Limit must not exceed 20' })
   limit? = 20;
+}
+
+export class PatchProductDto extends PartialType(CreateProductDto) {
+  @IsOptional()
+  @IsInt({ message: 'Included prints must be an integer' })
+  @Min(0, { message: 'Included prints cannot be negative' })
+  includedPrintQuantity: number;
+
+  @IsOptional()
+  @IsBoolean({ message: 'isActive must be a boolean' })
+  isActive?: boolean;
 }

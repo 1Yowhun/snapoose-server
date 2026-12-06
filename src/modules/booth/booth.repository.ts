@@ -1,4 +1,4 @@
-import { Inject, NotFoundException } from '@nestjs/common';
+import { ConflictException, Inject, NotFoundException } from '@nestjs/common';
 import { DRIZZLE } from '../../shared/infra/database/drizzle.factory.js';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
@@ -6,10 +6,22 @@ import {
   NewBooth,
   booths,
 } from '../../shared/infra/database/schema/booth.schema.js';
-import { and, count, desc, eq, inArray } from 'drizzle-orm';
+import {
+  and,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  or,
+  sql,
+} from 'drizzle-orm';
 import { locations } from '../../shared/infra/database/schema/location.schema.js';
-import { FilterBoothDto } from '../../dto/booth.dto.js';
+import { FilterBoothDto, PatchBoothDto } from '../../dto/booth.dto.js';
 import { PaginatedResult } from '../../common/interface/pagination.interface.js';
+import { payments } from '../../shared/infra/database/schema/payment.schema.js';
+import { sessions } from '../../shared/infra/database/schema/session.schema.js';
 
 export class BoothRepository {
   constructor(@Inject(DRIZZLE) private readonly db: NodePgDatabase) {}
@@ -34,20 +46,88 @@ export class BoothRepository {
     return await this.db.insert(booths).values(data);
   }
 
-  async updateStatus(
+  async updateBooth(
     tenantId: string,
     id: string,
-    isActive: boolean,
+    data: PatchBoothDto,
     userId: string,
   ) {
-    const [row] = await this.db
-      .update(booths)
-      .set({ isActive, updatedBy: userId }) // updatedAt sudah ditangani $onUpdate
-      .where(and(eq(booths.tenantId, tenantId), eq(booths.id, id)))
-      .returning();
+    // kunci dlu booth row yang bersangkutan
+    return await this.db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({ locationId: booths.locationId })
+        .from(booths)
+        .where(and(eq(booths.tenantId, tenantId), eq(booths.id, id)))
+        .for('update')
+        .limit(1);
+      if (!current) return null;
 
-    if (!row) throw new NotFoundException('Booth not found');
-    return row;
+      // check kalau user update location id maka eksekusi dibawah nya kalau tidak maka langsung loncat ke update
+      const locationChanged =
+        data.locationId !== undefined && data.locationId !== current.locationId;
+
+      // kalau ada pertama tama
+      if (locationChanged) {
+        /**
+         * check payment yang ada dibooth bersangkutan, setelah itu lihat dari payment 30 menit belakang dan
+          salah satu dari ketiga kondisi, dimana kalau ada payment pending berarti busy, kalau ada sudah bayar namun
+          sesi nya kosong berarti lagi foto berarti sibuk
+          dan kalau session id nya baru dimulai berarti lagi foto sibuk
+         */
+
+        const [busy] = await tx
+          .select({ id: payments.id })
+          .from(payments)
+          .leftJoin(sessions, eq(sessions.paymentId, payments.id))
+          .where(
+            and(
+              eq(payments.boothId, id),
+              gt(payments.createdAt, sql`now() - interval '30 minutes'`),
+              or(
+                eq(payments.paymentStatus, 'PENDING'),
+                and(eq(payments.paymentStatus, 'PAID'), isNull(sessions.id)),
+                eq(sessions.status, 'STARTED'),
+              ),
+            ),
+          )
+          .limit(1);
+        if (busy)
+          throw new ConflictException(
+            'Booth is currently in use; try again after the session finishes',
+          );
+        /**
+         * check apakah location yang mau diubah active atau engga?
+         * kalau engga throw error
+         */
+        const [activeLocation] = await tx
+          .select({ id: locations.id })
+          .from(locations)
+          .where(
+            and(
+              eq(locations.id, data.locationId!),
+              eq(locations.tenantId, tenantId),
+              eq(locations.isActive, true),
+            ),
+          )
+          .limit(1);
+
+        if (!activeLocation)
+          throw new NotFoundException(
+            'Location was not found, is inactive, or does not belong to this tenant',
+          );
+      }
+      const [row] = await tx
+        .update(booths)
+        .set({
+          ...data,
+          ...(locationChanged && { serialNumber: null, deviceTokenId: null }),
+          updatedBy: userId,
+        })
+        .where(and(eq(booths.tenantId, tenantId), eq(booths.id, id)))
+        .returning({ id: booths.id, isActive: booths.isActive })
+
+      return row ?? null;
+    });
   }
 
   async getBoothList(
