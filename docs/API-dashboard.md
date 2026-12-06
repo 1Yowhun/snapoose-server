@@ -1,6 +1,6 @@
 # Snapoose Pro — API Web Dashboard
 
-Endpoint untuk web dashboard admin (Next.js): autentikasi, tenant, location, booth, frame, product, dan voucher. Diperbarui pada **1 Desember 2026**.
+Endpoint untuk web dashboard admin (Next.js): autentikasi, tenant, location, booth, frame, product, dan voucher. Diperbarui pada **6 Desember 2026**.
 
 Aturan umum (base URL, format respons, format error, validasi) ada di [API.md](API.md). Endpoint desktop ada di [API-desktop.md](API-desktop.md); halaman download pelanggan ada di [API-public.md](API-public.md).
 
@@ -34,21 +34,24 @@ Semua endpoint di file ini memakai **user token** (hasil login), kecuali yang di
 | POST   | `/location`            | Token  | 201    | Location created successfully            | QueryResult insert                                       |
 | GET    | `/location`            | Token  | 200    | Locations retrieved successfully         | `{ items, meta }` lokasi                                 |
 | GET    | `/location/dropdown`   | Token  | 200    | Location options retrieved successfully  | Array `{ id, storeName }`                                |
-| PATCH  | `/location/:id/status` | Token  | 200    | Location status updated successfully     | Tidak ada                                                |
+| PATCH  | `/location/:id`        | Token  | 200    | Location status updated successfully     | Tidak ada                                                |
 | POST   | `/booth`               | Token  | 201    | Booth created successfully               | Tidak ada                                                |
 | GET    | `/booth`               | Token  | 200    | Booths retrieved successfully            | `{ items, meta }` booth                                  |
-| PATCH  | `/booth/:id/status`    | Token  | 200    | Booth status updated successfully        | Tidak ada                                                |
+| PATCH  | `/booth/:id`           | Token  | 200    | Booth status updated successfully        | Tidak ada                                                |
 | POST   | `/frame`               | Token  | 201    | Frame created successfully               | Tidak ada                                                |
-| POST   | `/frame/custom-frame`  | Token  | 201*   | Custom frame created successfully        | Tidak ada; *input normal saat ini terblokir validasi DTO |
+| POST   | `/frame/custom-frame`  | Token  | 201    | Custom frame created successfully        | Tidak ada                                                |
 | GET    | `/frame`               | Token  | 200    | Frames retrieved successfully            | `{ items, meta }` frame non-CUSTOM                       |
 | GET    | `/frame/custom-frame`  | Token  | 200    | Custom frames retrieved successfully     | `{ items, meta }` frame CUSTOM                           |
-| PATCH  | `/frame/:id/status`    | Token  | 200    | Frame status updated successfully        | Tidak ada                                                |
+| PATCH  | `/frame/:id`           | Token  | 200    | Frame data has been updated successfully | Record frame                                             |
+| PATCH  | `/frame/custom-frame/:id` | Token | 200  | Frame data has been updated successfully | Record frame                                             |
 | POST   | `/product`             | Token  | 201    | Product created successfully             | Tidak ada                                                |
 | GET    | `/product`             | Token  | 200    | Products retrieved successfully          | `{ items, meta }`; item memiliki `validAtBooths`         |
-| PATCH  | `/product/:id/status`  | Token  | 200    | Product status updated successfully      | Tidak ada                                                |
+| PATCH  | `/product/:id`         | Token  | 200    | Product status updated successfully      | Record product                                           |
 | POST   | `/voucher`             | Token  | 201    | Voucher created successfully             | Tidak ada                                                |
 | GET    | `/voucher`             | Token  | 200    | Vouchers retrieved successfully          | `{ items, meta }` voucher                                |
 | PATCH  | `/voucher/:id/status`  | Token  | 200    | Voucher status updated successfully      | Tidak ada                                                |
+
+Endpoint lama `PATCH /location/:id/status`, `/booth/:id/status`, `/frame/:id/status`, dan `/product/:id/status` **sudah dihapus** dan sekarang menghasilkan `404`. Status diubah melalui field `isActive` pada endpoint PATCH yang baru. Voucher masih memakai `PATCH /voucher/:id/status`.
 
 `PUT /voucher/:id` **belum tersedia**; adanya `UpdateVoucherDto` tidak berarti endpoint tersebut aktif. `/location/options` sudah diganti menjadi `/location/dropdown`. Tidak ada `/booth/dropdown`; gunakan `GET /booth` dengan filter location.
 
@@ -263,20 +266,29 @@ Lokasi aktif milik tenant, diurutkan berdasarkan `storeName` ascending. Respons 
 }
 ```
 
-### Ubah status — `PATCH /location/:id/status`
+### Ubah lokasi — `PATCH /location/:id`
 
-Body JSON:
+Memerlukan token. Body JSON; semua field opsional, kirim hanya yang berubah.
+
+| Field       | Tipe    | Validasi                            |
+| ----------- | ------- | ----------------------------------- |
+| `storeName` | string  | Tidak kosong; maksimal 50 karakter  |
+| `street`    | string  | Tidak kosong; maksimal 200 karakter |
+| `isActive`  | boolean | `true` atau `false`                 |
 
 ```json
 {
+  "storeName": "Snapoose Jakarta Selatan",
   "isActive": true
 }
 ```
 
-Gunakan `false` untuk menonaktifkan. Respons: `200`, message `Location status updated successfully`, tanpa `data`.
+Respons: `200`, message `Location status updated successfully`, tanpa `data`.
 
 - Lokasi tidak ditemukan pada tenant: `404 Location not found`.
-- Aktivasi ditolak jika **kedua** field tersimpan, `storeName` dan `street`, kosong: `400 Complete the location details before activating it`.
+- Aktivasi ditolak jika **kedua** field tersimpan, `storeName` dan `street`, kosong: `400 Complete the location details before activating it`. Pengecekan memakai nilai sebelum update.
+- Body kosong `{}` tetap diterima dan hanya memperbarui `updatedAt`/`updatedBy`.
+- Menonaktifkan lokasi **tidak** menonaktifkan booth di dalamnya. Lokasi nonaktif tidak muncul di `GET /location/dropdown` dan tidak bisa dipilih saat membuat atau memindahkan booth.
 
 ## 7. Booth
 
@@ -284,19 +296,19 @@ Gunakan `false` untuk menonaktifkan. Respons: `200`, message `Location status up
 
 Memerlukan token, body JSON:
 
-| Field          | Tipe             | Validasi                                                          |
-| -------------- | ---------------- | ----------------------------------------------------------------- |
-| `locationId`   | string           | UUID v4 lokasi aktif milik tenant pada token                      |
-| `name`         | string           | Tidak kosong; maksimal 100 karakter                               |
-| `serialNumber` | string atau null | Opsional; jika string harus tidak kosong dan maksimal 50 karakter |
+| Field        | Tipe   | Validasi                                     |
+| ------------ | ------ | -------------------------------------------- |
+| `locationId` | string | UUID v4 lokasi aktif milik tenant pada token |
+| `name`       | string | Tidak kosong; maksimal 100 karakter          |
 
 ```json
 {
   "locationId": "ce73d7c7-0b08-4a0b-a47e-42d17de00ac3",
-  "name": "Booth Jakarta 01",
-  "serialNumber": "SN-JKT-001"
+  "name": "Booth Jakarta 01"
 }
 ```
+
+`serialNumber` **tidak lagi diterima** (ditolak `400`). Nomor seri diisi otomatis saat desktop menjalankan instalasi (`POST /desk/install`).
 
 Lokasi harus diaktifkan dahulu. Lokasi tidak ditemukan, nonaktif, atau milik tenant lain menghasilkan `404 Location not found`.
 
@@ -319,50 +331,115 @@ Hasil hanya milik tenant pada token, dalam `data.items` beserta `data.meta`, men
 
 Endpoint ini dapat mengisi dropdown booth setelah memilih satu atau beberapa location. FE perlu memuat halaman berikutnya bila `meta.hasNextPage` bernilai `true`.
 
-### Ubah status — `PATCH /booth/:id/status`
+### Ubah booth — `PATCH /booth/:id`
 
-Body JSON `{ "isActive": true }` atau `{ "isActive": false }`.
+Memerlukan token. Body JSON; semua field opsional, kirim hanya yang berubah.
 
-Respons: `200`, message `Booth status updated successfully`, tanpa `data`. Booth tidak ditemukan pada tenant menghasilkan `404 Booth not found`.
+| Field        | Tipe    | Validasi                                     |
+| ------------ | ------- | -------------------------------------------- |
+| `locationId` | string  | UUID v4 lokasi aktif milik tenant pada token |
+| `name`       | string  | Tidak kosong; maksimal 100 karakter          |
+| `isActive`   | boolean | `true` atau `false`                          |
+
+```json
+{
+  "name": "Booth Jakarta 01",
+  "locationId": "ce73d7c7-0b08-4a0b-a47e-42d17de00ac3",
+  "isActive": true
+}
+```
+
+Respons: `200`, message `Booth status updated successfully`, tanpa `data`.
+
+**Memindahkan booth ke lokasi lain** (`locationId` berbeda dari yang tersimpan) menjalankan pengecekan tambahan dalam satu transaction dengan baris booth dikunci (`SELECT ... FOR UPDATE`):
+
+1. Booth tidak boleh sedang dipakai. Booth dianggap sibuk jika dalam 30 menit terakhir ada payment `PENDING`, payment `PAID` yang belum memiliki session, atau session berstatus `STARTED`.
+2. Lokasi tujuan harus ada, aktif, dan milik tenant.
+3. `serialNumber` dan `deviceTokenId` booth dikosongkan. Device token desktop lama langsung tidak berlaku (`401`), sehingga desktop harus menjalankan instalasi ulang (`POST /desk/install`) dengan lokasi baru.
+
+Mengirim `locationId` yang sama dengan nilai tersimpan tidak dianggap pindah lokasi dan tidak melepas perangkat.
+
+Menonaktifkan booth (`isActive: false`) tidak melepas perangkat, tetapi semua request desktop dengan device token booth tersebut ditolak `401` sampai booth diaktifkan kembali.
+
+| Status | Message                                                                   | Penyebab                                       |
+| ------ | ------------------------------------------------------------------------- | ---------------------------------------------- |
+| 400    | Pesan validasi DTO                                                        | Field tidak valid atau tidak dikenal           |
+| 404    | `Booth not found`                                                         | Booth tidak ada pada tenant                    |
+| 404    | `Location was not found, is inactive, or does not belong to this tenant`  | Lokasi tujuan tidak valid                      |
+| 409    | `Booth is currently in use; try again after the session finishes`         | Booth sedang dipakai saat dipindahkan          |
 
 ## 8. Frame dan upload slots
 
-Kedua endpoint POST frame memerlukan token dan **multipart/form-data** dengan file bernama `frame`. File PNG/JPG/JPEG wajib; ukuran harus kurang dari 5 MiB (5.242.880 byte). File tepat pada batas tersebut juga ditolak oleh validator saat ini. Backend membaca dimensi gambar menggunakan Sharp, mengunggah file ke R2, dan menyimpan metadata serta slots di PostgreSQL.
+### Relasi frame, product, dan booth
 
-### Upload frame biasa — `POST /frame`
+Frame **tidak lagi terhubung langsung ke booth**. Tabel `frame_booths` sudah dihapus dan diganti `product_frames` (many-to-many frame ↔ product):
 
-Isi **Body → form-data** di Postman:
+```
+booth ──(product_booths)── product ──(product_frames)── frame
+```
 
-| Key         | Jenis Postman | Nilai / aturan                                                         |
-| ----------- | ------------- | ---------------------------------------------------------------------- |
-| `name`      | Text          | Contoh `Classic Four Photos`; string tidak kosong                      |
-| `frameType` | Text          | Contoh `STANDARD`; string tidak kosong                                 |
-| `boothIds`  | Text          | JSON array UUID v4 booth milik tenant; minimal 1, tidak boleh duplikat |
-| `slots`     | Text          | JSON array seperti contoh berikut; minimal 1 slot                      |
-| `frame`     | File          | Pilih gambar overlay                                                   |
+Frame tersedia di sebuah booth jika frame tersebut aktif **dan** terhubung ke minimal satu product **aktif** yang terpasang di booth itu. Akibatnya:
 
-Isi value `slots` dengan teks ini, **tanpa membungkus seluruh array dengan tanda kutip tambahan**:
+- Saat membuat atau mengubah frame, kirim `productIds`, bukan `boothIds`. Field `boothIds` ditolak `400`.
+- Menonaktifkan product atau melepas product dari booth membuat frame yang hanya terhubung ke product tersebut ikut hilang dari booth.
+- Saat payment, desktop wajib memilih frame yang terhubung ke product yang dipilih (lihat [API-desktop.md](API-desktop.md#5-payment)).
+
+### Format slot
+
+Setiap item `slots` wajib berisi tujuh field berikut:
+
+| Field        | Tipe    | Validasi saat ini                                       | Keterangan                                   |
+| ------------ | ------- | ------------------------------------------------------- | -------------------------------------------- |
+| `x`          | integer | Integer; service menolak nilai negatif                  | Posisi kiri slot dalam piksel canvas         |
+| `y`          | integer | Integer; service menolak nilai negatif                  | Posisi atas slot dalam piksel canvas         |
+| `width`      | integer | Integer; `x + width` tidak boleh melebihi lebar canvas  | Lebar slot                                   |
+| `height`     | integer | Integer; `y + height` tidak boleh melebihi tinggi canvas | Tinggi slot                                  |
+| `photoIndex` | integer | Integer                                                 | Foto ke berapa yang masuk ke slot ini (1, 2, …) |
+| `color`      | string  | Hex color, contoh `#5A00C1`                             | Warna penanda slot di editor                 |
+| `rotation`   | integer | Integer                                                 | Rotasi slot dalam derajat                    |
 
 ```json
 [
-  { "x": 60, "y": 80, "width": 530, "height": 707 },
-  { "x": 610, "y": 80, "width": 530, "height": 707 },
-  { "x": 60, "y": 807, "width": 530, "height": 707 },
-  { "x": 610, "y": 807, "width": 530, "height": 707 }
+  { "x": 60,  "y": 80,  "width": 530, "height": 707, "photoIndex": 1, "color": "#E91E63", "rotation": 0 },
+  { "x": 610, "y": 80,  "width": 530, "height": 707, "photoIndex": 2, "color": "#3F51B5", "rotation": 0 },
+  { "x": 60,  "y": 807, "width": 530, "height": 707, "photoIndex": 3, "color": "#FFC107", "rotation": 0 },
+  { "x": 610, "y": 807, "width": 530, "height": 707, "photoIndex": 4, "color": "#F44336", "rotation": 0 }
 ]
 ```
 
-Isi value `boothIds` sebagai teks JSON array, bukan daftar dipisahkan koma tanpa kurung:
+Koordinat contoh ditujukan untuk gambar 1200 × 1800 piksel. Semua angka wajib berupa **integer JSON**, bukan string angka.
+
+Aturan yang diperiksa service, baik saat create maupun PATCH:
+
+- Minimal 1 slot (DTO) dan maksimal 10 slot. Melebihi 10 menghasilkan `400 Maximum 8 slots allowed per frame` (angka pada message belum sesuai batas sebenarnya).
+- `x` atau `y` negatif: `400 Slot coordinates cannot be negative`.
+- Slot keluar dari canvas: `400 Slot exceeds frame boundaries`. Pengecekan ini mengabaikan `rotation`.
+
+Yang **belum** diperiksa: `width`/`height` minimal 1, keunikan `photoIndex`, rentang `photoIndex` 1..jumlah slot, rentang `rotation`, dan slot yang tumpang tindih. Frontend perlu menjaga hal tersebut di editor.
+
+### Upload frame biasa — `POST /frame`
+
+Memerlukan token dan **multipart/form-data** dengan file bernama `frame`. File PNG/JPG/JPEG wajib; ukuran harus kurang dari 5 MiB (5.242.880 byte). File tepat pada batas tersebut juga ditolak oleh validator saat ini. Backend membaca dimensi gambar menggunakan Sharp, memvalidasi slot terhadap ukuran gambar, mengunggah file ke R2, lalu menyimpan frame dan relasi product dalam satu transaction.
+
+Isi **Body → form-data** di Postman:
+
+| Key          | Jenis Postman | Nilai / aturan                                                             |
+| ------------ | ------------- | -------------------------------------------------------------------------- |
+| `name`       | Text          | Contoh `Classic Four Photos`; string tidak kosong                          |
+| `frameType`  | Text          | Contoh `STANDARD`; string tidak kosong. Lihat catatan `frameType` di bawah |
+| `productIds` | Text          | JSON array UUID v4 product milik tenant; minimal 1, tidak boleh duplikat   |
+| `slots`      | Text          | JSON array sesuai [format slot](#format-slot)                              |
+| `frame`      | File          | Pilih gambar overlay                                                       |
+
+Isi value `productIds` dan `slots` sebagai teks JSON array, **tanpa membungkus seluruh array dengan tanda kutip tambahan**:
 
 ```json
-["f9aef8b8-0e38-4c7a-9d83-d55ff2940ee7"]
+["7a889cf4-68b5-4df9-a7e7-10aeb9638496"]
 ```
 
-Ganti UUID contoh dengan booth yang benar-benar ada pada tenant. DTO mem-parse teks JSON dan memvalidasi setiap UUID. JSON tidak valid menghasilkan `400 Booth IDs must be a valid JSON array`. Repository memeriksa keberadaan dan kepemilikan booth, tetapi tidak mewajibkan booth aktif. Relasi disimpan ke `frame_booths`; frame baru memiliki `isActive: true`.
+Ganti UUID contoh dengan product yang benar-benar ada pada tenant (ambil dari `GET /product`). JSON tidak valid menghasilkan `400 Product IDs must be a valid JSON array`. Repository memeriksa keberadaan dan kepemilikan product, tetapi tidak mewajibkan product aktif. Frame baru memiliki `isActive: true`.
 
-Koordinat contoh ditujukan untuk gambar 1200 × 1800 piksel. `x`, `y`, `width`, dan `height` pada setiap object wajib berupa **integer JSON**, bukan string angka. DTO saat ini belum mengecek batas minimum, slot keluar dari canvas, atau slot tumpang tindih. Pastikan frontend mengirim koordinat nonnegatif dan ukuran positif yang sesuai canvas.
-
-`frameType` belum memakai enum; `STANDARD` hanya contoh. Nilai persis `CUSTOM` digunakan repository untuk membedakan custom frame. Gunakan endpoint custom frame untuk jenis tersebut. Schema membatasi `name` sampai 255 karakter dan `frameType` sampai 100 karakter, tetapi DTO belum memvalidasi panjang keduanya.
+**Catatan `frameType`:** DTO belum memakai enum dan belum menolak nilai `CUSTOM`. Nilai persis `CUSTOM` dipakai untuk membedakan custom frame, jadi gunakan endpoint custom frame untuk jenis tersebut. Semua nilai lain (misalnya `STANDARD` atau `BASIC`) dianggap frame biasa. Schema membatasi `name` sampai 255 karakter dan `frameType` sampai 100 karakter, tetapi DTO belum memvalidasi panjang keduanya.
 
 Contoh cURL, ganti path file dan token:
 
@@ -371,8 +448,8 @@ curl --request POST 'http://localhost:3001/api/v1/frame' \
   --header 'Authorization: Bearer <encryptedToken>' \
   --form 'name=Classic Four Photos' \
   --form 'frameType=STANDARD' \
-  --form 'boothIds=["f9aef8b8-0e38-4c7a-9d83-d55ff2940ee7"]' \
-  --form 'slots=[{"x":60,"y":80,"width":530,"height":707},{"x":610,"y":80,"width":530,"height":707},{"x":60,"y":807,"width":530,"height":707},{"x":610,"y":807,"width":530,"height":707}]' \
+  --form 'productIds=["7a889cf4-68b5-4df9-a7e7-10aeb9638496"]' \
+  --form 'slots=[{"x":60,"y":80,"width":530,"height":707,"photoIndex":1,"color":"#E91E63","rotation":0},{"x":610,"y":80,"width":530,"height":707,"photoIndex":2,"color":"#3F51B5","rotation":0}]' \
   --form 'frame=@/absolute/path/frame.png'
 ```
 
@@ -385,47 +462,53 @@ Respons:
 }
 ```
 
+Error create frame:
+
+| Status | Message                                                         | Penyebab                                                     |
+| ------ | --------------------------------------------------------------- | ------------------------------------------------------------ |
+| 400    | Pesan validasi DTO / slot                                       | Field tidak valid, slot di luar canvas, lebih dari 10 slot    |
+| 400    | `Invalid image file` / `Image width and height could not be determined` | Gambar tidak dapat dibaca                             |
+| 404    | `Products not found`                                            | Salah satu product tidak ada atau milik tenant lain          |
+| 404    | `Not Found`                                                     | Pelanggaran foreign key saat insert (tanpa message khusus)   |
+
+Upload R2 dilakukan sebelum transaction database; jika insert gagal, file yang sudah terunggah dihapus kembali (kegagalan penghapusan hanya dicatat di log). Error upload R2 yang tidak ditangani masuk ke respons internal `500`.
+
 ### Upload custom frame — `POST /frame/custom-frame`
 
-> **Terblokir oleh validasi DTO saat ini:** `CreateCustomFrameDto.boothIds` masih memakai `@ValidateNested({ each: true })` walaupun elemennya string UUID. Pemeriksaan lokal melalui `ValidationPipe` menghasilkan `400` dengan message `boothIds.each value in nested property boothIds must be either object or array` untuk input UUID yang valid. Tabel berikut menjelaskan field yang dideklarasikan; request ini belum dapat berhasil dengan array UUID normal sebelum decorator tersebut diperbaiki.
+Sama seperti frame biasa, dengan perbedaan berikut. **Jangan sertakan `frameType`**; backend mengisinya dengan `CUSTOM`.
 
-Isi form-data berikut. **Jangan sertakan `frameType`**; backend mengisinya dengan `CUSTOM`:
+| Key          | Jenis Postman | Nilai / aturan                                                    |
+| ------------ | ------------- | ----------------------------------------------------------------- |
+| `name`       | Text          | String tidak kosong                                               |
+| `productIds` | Text          | JSON array UUID v4 product; minimal 1, tidak boleh duplikat       |
+| `slots`      | Text          | JSON array sesuai [format slot](#format-slot)                     |
+| `validFrom`  | Text          | Contoh `2026-12-01T00:00:00+07:00`                                |
+| `validUntil` | Text          | Contoh `2026-12-31T23:59:59+07:00`; sama atau setelah `validFrom` |
+| `frame`      | File          | Pilih gambar overlay                                              |
 
-| Key          | Jenis Postman | Nilai / aturan                                                                            |
-| ------------ | ------------- | ----------------------------------------------------------------------------------------- |
-| `name`       | Text          | String tidak kosong                                                                       |
-| `boothIds`   | Text          | JSON array UUID v4 booth; minimal 1, tidak boleh duplikat; lihat masalah validasi di atas |
-| `slots`      | Text          | JSON array dengan aturan yang sama seperti frame biasa                                    |
-| `validFrom`  | Text          | Contoh `2026-11-01T00:00:00+07:00`                                                        |
-| `validUntil` | Text          | Contoh `2026-11-30T23:59:59+07:00`; sama atau setelah `validFrom`                         |
-| `frame`      | File          | Pilih gambar overlay                                                                      |
+Kedua tanggal wajib dan harus valid ISO 8601. Urutan tanggal salah menghasilkan `400 Valid until must be on or after valid from`.
 
-Kedua tanggal wajib dan harus valid ISO 8601. Urutan tanggal salah menghasilkan `400` dengan message validasi `Valid until must be on or after valid from`.
-
-Respons sukses yang dideklarasikan controller: `201`, message `Custom frame created successfully`, tanpa `data`. Saat ini validasi `boothIds` di atas menghalangi request normal mencapai service.
+Respons: `201`, message `Custom frame created successfully`, tanpa `data`. Error sama seperti frame biasa.
 
 ### Payload frontend dan request upload
 
 Object editor frontend seperti `{ id, name, canvas, slots, overlayUrl }` bukan body upload yang diterima langsung:
 
-- `id` dibuat oleh database.
+- `id` dibuat oleh backend.
 - `canvasWidth`/`canvasHeight` diambil dari gambar melalui Sharp. Jangan kirim `canvas`, `canvasWidth`, atau `canvasHeight`.
 - `overlayUrl` diisi backend setelah upload ke R2. Kirim file melalui field `frame`.
-- `slots` dikirim sebagai teks JSON pada form-data. Transform DTO melakukan `JSON.parse` dan membentuk instance `SlotDto` untuk validasi nested.
-- `boothIds` wajib ditambahkan sebagai teks JSON array UUID untuk menyimpan booth tempat frame berlaku.
-
-Di Postman, cukup tempel array JSON pada Text `slots`; tidak perlu menjalankan `JSON.stringify()` manual. Jika memakai JavaScript frontend:
+- `slots` dan `productIds` dikirim sebagai teks JSON pada form-data. Transform DTO melakukan `JSON.parse` sebelum validasi.
 
 ```javascript
 const form = new FormData();
 form.append('name', frame.name);
 form.append('frameType', 'STANDARD');
-form.append('boothIds', JSON.stringify(selectedBoothIds));
+form.append('productIds', JSON.stringify(selectedProductIds));
 form.append('slots', JSON.stringify(frame.slots));
 form.append('frame', selectedFile);
 ```
 
-Biarkan Postman/browser membuat header `Content-Type` beserta boundary. Jangan mengirim raw JSON untuk endpoint upload ini karena file tetap wajib. Di service/database, slots sudah berupa array object; tidak perlu di-stringify lagi untuk kolom `jsonb`.
+Biarkan Postman/browser membuat header `Content-Type` beserta boundary. Jangan mengirim raw JSON untuk endpoint upload karena file tetap wajib.
 
 ### Daftar frame — `GET /frame` dan `GET /frame/custom-frame`
 
@@ -434,7 +517,7 @@ Biarkan Postman/browser membuat header `Content-Type` beserta boundary. Jangan m
 | `/frame`              | Tenant pada token dan `frameType != 'CUSTOM'`                                      |
 | `/frame/custom-frame` | Tenant pada token, `frameType = 'CUSTOM'`, `validFrom` dan `validUntil` tidak null |
 
-Keduanya menerima `page` dan `limit` sesuai [aturan pagination](#2-pagination-daftar), lalu mengembalikan `{ items, meta }` dalam `data`. Tidak ada filter `boothIds`, status, atau rentang tanggal pada DTO GET frame. Keduanya **belum memfilter `isActive` atau waktu saat ini**. Custom frame yang kedaluwarsa atau belum memasuki periode berlaku masih dapat muncul.
+Keduanya menerima `page` dan `limit` sesuai [aturan pagination](#2-pagination-daftar), lalu mengembalikan `{ items, meta }` dalam `data`. Tidak ada filter product, status, atau rentang tanggal. Keduanya **belum memfilter `isActive` atau waktu saat ini**.
 
 ```http
 GET /api/v1/frame?page=1&limit=20
@@ -460,15 +543,12 @@ Contoh respons frame biasa:
         "isActive": true,
         "overlayUrl": "tenants/b86c550a-1acc-430f-8e71-969b3e3abe0f/frames/example-frame.png",
         "slots": [
-          { "x": 60, "y": 80, "width": 530, "height": 707 },
-          { "x": 610, "y": 80, "width": 530, "height": 707 },
-          { "x": 60, "y": 807, "width": 530, "height": 707 },
-          { "x": 610, "y": 807, "width": 530, "height": 707 }
+          { "x": 60, "y": 80, "width": 530, "height": 707, "photoIndex": 1, "color": "#E91E63", "rotation": 0 }
         ],
         "validFrom": null,
         "validUntil": null,
-        "createdAt": "2026-10-17T03:00:00.000Z",
-        "updatedAt": "2026-10-17T03:00:00.000Z",
+        "createdAt": "2026-12-05T03:00:00.000Z",
+        "updatedAt": "2026-12-05T03:00:00.000Z",
         "createdBy": "9d9b3c91-1dc1-4bed-8678-71c2e2fc7484",
         "updatedBy": "9d9b3c91-1dc1-4bed-8678-71c2e2fc7484"
       }
@@ -485,19 +565,84 @@ Contoh respons frame biasa:
 }
 ```
 
-Untuk custom frame, message menjadi `Custom frames retrieved successfully`, `frameType` bernilai `CUSTOM`, dan kedua tanggal terisi. Audit user dapat null sesuai schema. Dimensi respons berupa field datar `canvasWidth`/`canvasHeight`; frontend dapat memetakannya ke `{ canvas: { width, height } }` jika diperlukan editor. Daftar frame belum menyertakan `boothIds` atau `validAtBooths` walaupun relasinya disimpan. `overlayUrl` saat ini berisi **key R2** (bukan URL lengkap); frontend perlu menyambungkannya dengan domain publik R2 untuk menampilkan gambar.
+Untuk custom frame, message menjadi `Custom frames retrieved successfully`, `frameType` bernilai `CUSTOM`, dan kedua tanggal terisi. `overlayUrl` berisi **key R2** (bukan URL lengkap); sambungkan dengan domain publik R2 untuk menampilkan gambar.
 
-Error pembacaan gambar: `400 Invalid image file` atau `400 Image width and height could not be determined`. File hilang, format yang ditolak, atau ukuran melewati batas juga menghasilkan error validasi upload `400`.
+Daftar frame **belum menyertakan product yang terhubung** (`productIds` / `products`). Form edit frame belum dapat mengisi field "Cakupan" dari respons ini; backend perlu menambah `GET /frame/:id` atau menyertakan relasi product pada daftar.
 
-Setiap create frame dan ubah status frame juga menandai `catalogues.frame_sync_at = true` untuk tenant tersebut, agar desktop mengambil ulang daftar frame melalui `GET /desk/sync` (lihat [API-desktop.md](API-desktop.md#4-sinkronisasi-frame)).
+### Ubah frame biasa — `PATCH /frame/:id`
 
-Booth tidak ditemukan atau milik tenant lain menghasilkan `404 Booth not found`. Pelanggaran foreign key yang ditangkap repository saat insert dipetakan menjadi `404 Not Found`. Error upload R2 yang tidak ditangani masuk ke respons internal `500`; error tersebut berbeda dari `401` autentikasi. Upload R2 dilakukan sebelum transaction database; jika insert gagal, file yang sudah terunggah dihapus kembali (kegagalan penghapusan hanya dicatat di log).
+Memerlukan token. Body **JSON** (bukan form-data, karena tidak ada upload file). Semua field opsional; kirim hanya yang berubah.
 
-### Ubah status frame — `PATCH /frame/:id/status`
+| Field        | Tipe     | Validasi                                                                    |
+| ------------ | -------- | --------------------------------------------------------------------------- |
+| `name`       | string   | Tidak kosong                                                                |
+| `productIds` | string[] | Minimal 1 UUID v4, tidak boleh duplikat; **mengganti seluruh** relasi product |
+| `slots`      | object[] | Minimal 1; sesuai [format slot](#format-slot); diperiksa terhadap canvas tersimpan |
+| `isActive`   | boolean  | `true` atau `false`                                                         |
 
-Memerlukan token. Body JSON `{ "isActive": true }` atau `{ "isActive": false }`. Berlaku untuk frame normal maupun custom pada tenant yang login.
+Field yang tidak dapat diubah dan ditolak `400 property <field> should not exist`: `frameType`, `overlayUrl` (gambar), `canvasWidth`, `canvasHeight`, `code`, `validFrom`, `validUntil`, dan `tenantId`. Untuk mengganti gambar, buat frame baru.
 
-Respons: `200`, message `Frame status updated successfully`, tanpa `data`. **Message error saat frame tidak ditemukan masih `404 Voucher not found`** karena string di service belum disesuaikan. Endpoint ini hanya mengubah status dan audit; tidak memvalidasi periode custom frame atau kondisi booth.
+Contoh simpan form edit:
+
+```json
+{
+  "name": "VATRAK",
+  "productIds": ["7a889cf4-68b5-4df9-a7e7-10aeb9638496"],
+  "isActive": true
+}
+```
+
+Contoh simpan dari halaman "Atur Slot Foto":
+
+```json
+{
+  "slots": [
+    { "x": 60, "y": 60, "width": 750, "height": 500, "photoIndex": 1, "color": "#5A00C1", "rotation": 0 },
+    { "x": 60, "y": 600, "width": 750, "height": 500, "photoIndex": 2, "color": "#FFC107", "rotation": 0 }
+  ]
+}
+```
+
+Respons: `200`, message `Frame data has been updated successfully`, `data` berisi record frame setelah diubah (bentuk sama seperti item `GET /frame`).
+
+Error:
+
+| Status | Message                                                                   | Penyebab                                                    |
+| ------ | ------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| 400    | Pesan validasi DTO / slot                                                 | Field tidak valid, field terlarang, slot di luar canvas     |
+| 400    | `This is a custom frame`                                                  | ID milik custom frame; gunakan `PATCH /frame/custom-frame/:id` |
+| 400    | `One or more Products were not found or do not belong to this tenant`     | Product tidak ada atau milik tenant lain                    |
+| 404    | `Frame not found`                                                         | Frame tidak ada pada tenant                                 |
+
+Perilaku penting:
+
+- `productIds` menghapus semua relasi lama lalu menyimpan daftar baru dalam satu transaction. Product nonaktif tetap boleh dipilih.
+- Jumlah slot **belum dikunci**: request boleh mengirim jumlah slot berbeda dari yang tersimpan.
+- Session yang sudah ada tidak terpengaruh perubahan slot, karena slot disalin ke session saat dibuat.
+- Sinkronisasi desktop: setiap PATCH yang mengubah field apa pun (`name`, `slots`, `productIds`, `isActive`, atau periode berlaku) menyalakan `frame_sync_at` dalam transaction yang sama, sehingga desktop mengambil ulang daftar frame melalui `GET /desk/sync`. Body kosong `{}` tidak memicu sync.
+
+### Ubah custom frame — `PATCH /frame/custom-frame/:id`
+
+Sama seperti `PATCH /frame/:id`, ditambah dua field opsional:
+
+| Field        | Tipe   | Validasi                                                       |
+| ------------ | ------ | -------------------------------------------------------------- |
+| `validFrom`  | string | ISO 8601                                                       |
+| `validUntil` | string | ISO 8601; sama atau setelah `validFrom` (yang dikirim atau yang tersimpan) |
+
+```json
+{
+  "name": "Natal 2026",
+  "validFrom": "2026-12-20T00:00:00+07:00",
+  "validUntil": "2026-12-31T23:59:59+07:00"
+}
+```
+
+Frame yang diubah harus ber-`frameType` `CUSTOM`; frame biasa menghasilkan `400 This is not a custom frame`. Respons dan error lainnya sama seperti `PATCH /frame/:id`.
+
+Jika hanya salah satu tanggal yang dikirim, backend membandingkannya dengan tanggal yang tersimpan. Contoh: mengirim `validUntil` yang lebih awal dari `validFrom` tersimpan menghasilkan `400 Valid until must be on or after valid from`.
+
+Endpoint lama `PATCH /frame/:id/status` sudah dihapus; ubah status melalui field `isActive` pada endpoint PATCH di atas.
 
 ## 9. Product
 
@@ -519,7 +664,7 @@ Memerlukan token, body JSON:
 }
 ```
 
-Produk baru memiliki `isActive: true` dan `includedPrintQuantity: 2`. `locationId`, `boothId` (singular), `includedPrintQuantity`, dan `isActive` tidak diterima pada body create. Relasi many-to-many disimpan melalui `product_booths` menggunakan `boothIds`. Booth nonaktif masih boleh dipilih; repository memeriksa keberadaan dan tenant, bukan status booth.
+Produk baru memiliki `isActive: true` dan `includedPrintQuantity: 2`. `locationId`, `boothId` (singular), `includedPrintQuantity`, dan `isActive` tidak diterima pada body create. Relasi many-to-many disimpan melalui `product_booths` menggunakan `boothIds`. Booth nonaktif masih boleh dipilih; repository memeriksa keberadaan dan tenant, bukan status booth. Product baru belum terhubung ke frame mana pun; hubungkan lewat `productIds` saat membuat atau mengubah frame (lihat [relasi frame](#relasi-frame-product-dan-booth)).
 
 Schema harga sekarang `numeric(12, 2)`, tetapi DTO create dan filter harga masih hanya menerima integer. Nilai seperti `25000.50` belum diterima. Deklarasi `.$type<number>()` hanya mengubah tipe TypeScript, bukan konversi runtime: dengan konfigurasi Drizzle saat ini, harga yang dibaca dari kolom numeric berbentuk string, misalnya `"25000.00"`.
 
@@ -601,11 +746,41 @@ Saat ini memilih location saja belum dapat langsung memfilter product. Jika FE m
 
 Filter harga cetak tambahan, search product, dan sorting pilihan user juga belum ada pada DTO/query product.
 
-### Ubah status — `PATCH /product/:id/status`
+### Ubah produk — `PATCH /product/:id`
 
-Body JSON `{ "isActive": true }` atau `{ "isActive": false }`.
+Memerlukan token. Body JSON; semua field opsional, kirim hanya yang berubah.
 
-Respons: `200`, message `Product status updated successfully`, tanpa `data`. Produk tidak ditemukan pada tenant menghasilkan `404 Product not found`.
+| Field                   | Tipe     | Validasi                                                                   |
+| ----------------------- | -------- | -------------------------------------------------------------------------- |
+| `name`                  | string   | Tidak kosong; maksimal 100 karakter                                        |
+| `price`                 | integer  | 0–2147483647; string angka seperti `"25000"` diubah menjadi number         |
+| `boothIds`              | string[] | Minimal 1 UUID v4, tidak boleh duplikat; **mengganti seluruh** relasi booth |
+| `includedPrintQuantity` | integer  | ≥ 0                                                                        |
+| `isActive`              | boolean  | `true` atau `false`                                                        |
+
+```json
+{
+  "name": "Photo Session",
+  "price": 30000,
+  "boothIds": ["f9aef8b8-0e38-4c7a-9d83-d55ff2940ee7"],
+  "isActive": true
+}
+```
+
+Respons: `200`, message `Product status updated successfully`, `data` berisi record product setelah diubah (tanpa `validAtBooths`; `price` berupa string seperti `"30000.00"`).
+
+| Status | Message                                                              | Penyebab                                 |
+| ------ | -------------------------------------------------------------------- | ---------------------------------------- |
+| 400    | Pesan validasi DTO                                                   | Field tidak valid atau tidak dikenal     |
+| 400    | `One or more booths were not found or do not belong to this tenant`  | Booth tidak ada atau milik tenant lain   |
+| 404    | `Product not found`                                                  | Product tidak ada pada tenant            |
+
+Perilaku penting:
+
+- Update product, penggantian `product_booths`, dan penanda sync catalogue berjalan dalam satu transaction.
+- `boothIds` tidak boleh array kosong (`400`), jadi product tidak bisa dilepas dari semua booth lewat endpoint ini. Gunakan `isActive: false` untuk menyembunyikannya.
+- Karena frame tampil di booth lewat product, mengubah `boothIds` atau `isActive` juga mengubah daftar frame di booth terkait. Backend menyalakan `frame_sync_at` agar desktop mengambil ulang frame. Product nonaktif tidak bisa dipakai untuk payment, dan frame yang hanya terhubung ke product tersebut hilang dari booth.
+- Mengubah `price` tidak memengaruhi payment yang sudah dibuat, karena nominal payment disimpan saat payment dibuat.
 
 ## 10. Voucher
 
@@ -694,31 +869,33 @@ GET /api/v1/product?status=active,inactive
 GET /api/v1/product?status=active&status=inactive
 ```
 
-Nama parameter berbeda antar modul: booth memakai **`statuses`**, product dan voucher memakai **`status`**. Booth menerima **`locationIds`**, sedangkan product menerima **`boothIds`**. Gunakan key biasa seperti `locationIds`, bukan `locationIds[]`. Jangan mengirim array sebagai teks JSON pada query; teks JSON digunakan untuk `slots` dan `boothIds` dalam form-data frame.
+Nama parameter berbeda antar modul: booth memakai **`statuses`**, product dan voucher memakai **`status`**. Booth menerima **`locationIds`**, sedangkan product menerima **`boothIds`**. Gunakan key biasa seperti `locationIds`, bukan `locationIds[]`. Jangan mengirim array sebagai teks JSON pada query; teks JSON hanya digunakan untuk `slots` dan `productIds` dalam form-data create frame.
 
 Parameter array tidak boleh kosong. `status=` atau `status=active,` gagal validasi. Dalam satu filter array, item dicocokkan sebagai pilihan OR; filter berbeda digabungkan sebagai AND.
 
 Perbedaan format input:
 
-| Tempat input                      | Contoh `boothIds`                                      |
-| --------------------------------- | ------------------------------------------------------ |
-| Body JSON product/voucher         | `"boothIds": ["f9aef8b8-0e38-4c7a-9d83-d55ff2940ee7"]` |
-| Field Text form-data frame        | `["f9aef8b8-0e38-4c7a-9d83-d55ff2940ee7"]`             |
-| Query GET product                 | `?boothIds=f9aef8b8-0e38-4c7a-9d83-d55ff2940ee7`       |
+| Tempat input                          | Contoh                                                   |
+| ------------------------------------- | -------------------------------------------------------- |
+| Body JSON product/voucher (POST/PATCH) | `"boothIds": ["f9aef8b8-0e38-4c7a-9d83-d55ff2940ee7"]`   |
+| Field Text form-data create frame     | `productIds` = `["7a889cf4-68b5-4df9-a7e7-10aeb9638496"]` |
+| Body JSON PATCH frame                 | `"productIds": ["7a889cf4-68b5-4df9-a7e7-10aeb9638496"]` |
+| Query GET product                     | `?boothIds=f9aef8b8-0e38-4c7a-9d83-d55ff2940ee7`         |
 
-POST product dan voucher belum memasang interceptor multipart: gunakan body JSON untuk keduanya. Jangan mengirim `boothIds` sebagai string JSON pada body JSON tersebut. Gunakan UUID aktual dari database dengan kapitalisasi konsisten; pengecekan duplikat saat ini membandingkan string secara langsung.
+Product dan voucher memakai body JSON. Create frame memakai form-data karena ada file; PATCH frame memakai body JSON karena tidak ada file. Jangan mengirim array sebagai string JSON pada body JSON. Gunakan UUID aktual dari database dengan kapitalisasi konsisten; pengecekan duplikat saat ini membandingkan string secara langsung.
 
 ## 12. Alur pengujian manual di Postman
 
 1. Buat tenant melalui `POST /tenant` (atau seed CLI) dan simpan `data.id`.
 2. Register dengan tenant tersebut, lalu login dan simpan `encryptedToken`.
 3. Coba `GET /private` dengan Bearer token untuk memastikan autentikasi berhasil.
-4. Buat lokasi, ambil ID melalui `GET /location`, lalu aktifkan dengan `PATCH /location/:id/status`.
+4. Buat lokasi, ambil ID melalui `GET /location`, lalu aktifkan dengan `PATCH /location/:id` body `{ "isActive": true }`.
 5. Gunakan ID dari `GET /location/dropdown` untuk membuat booth. Ambil ID booth melalui `GET /booth?locationIds=...`; hasilnya ada di `data.items`. Aktifkan booth bila diperlukan.
-6. Upload frame biasa melalui form-data dengan `boothIds` dan `slots` sebagai teks JSON, lalu cek hasil melalui `GET /frame`. Pengujian POST custom frame saat ini terblokir masalah DTO yang dijelaskan di atas.
-7. Buat product/voucher dengan `boothIds` berupa array JSON. Cek `data.items` dan `data.meta` melalui GET masing-masing; hanya daftar product yang menambahkan `validAtBooths`.
-8. Gunakan PATCH status pada product, frame, atau voucher untuk mengaktifkan/menonaktifkan. Voucher baru masih nonaktif sampai diaktifkan.
-9. Uji alur filter location → booth → product melalui GET. Kirim hanya parameter yang didukung DTO; reset `page` menjadi `1` ketika filter diterapkan.
+6. Buat product dengan `boothIds` berupa array JSON, lalu ambil ID-nya melalui `GET /product`.
+7. Upload frame biasa atau custom frame melalui form-data dengan `productIds` dan `slots` sebagai teks JSON, lalu cek hasil melalui `GET /frame` atau `GET /frame/custom-frame`.
+8. Uji `PATCH /frame/:id` dengan body JSON, misalnya ubah `name` atau `slots`. Uji juga `PATCH /product/:id`, `PATCH /booth/:id`, dan `PATCH /location/:id` dengan field yang berbeda-beda.
+9. Buat voucher dengan `boothIds`, lalu aktifkan melalui `PATCH /voucher/:id/status`. Voucher baru masih nonaktif sampai diaktifkan.
+10. Uji alur filter location → booth → product melalui GET. Kirim hanya parameter yang didukung DTO; reset `page` menjadi `1` ketika filter diterapkan.
 
 
 Pengujian desktop (install, payment, session) ada di [API-desktop.md](API-desktop.md#8-alur-pengujian-manual-di-postman).
@@ -727,12 +904,14 @@ Pengujian desktop (install, payment, session) ada di [API-desktop.md](API-deskto
 
 | Bagian               | Kondisi saat ini dan dampaknya |
 | -------------------- | ------------------------------ |
-| Custom frame         | `@ValidateNested` pada array string `boothIds` menyebabkan `400` untuk input UUID yang benar. Pemeriksaan lokal mengonfirmasi error tersebut                                                                                                                                                                |
-| Harga product        | Schema memakai `numeric(12, 2)` dengan representasi runtime string, sedangkan tipe TypeScript diberi `number` dan DTO masih membatasi input integer                                                                                                                                                         |
-| Error status frame   | Frame tidak ditemukan masih dilaporkan sebagai `Voucher not found`; message sukses sudah menyebut frame                                                                                                                                                                                                     |
-| Respons relasi booth | Hanya GET product yang menyertakan `validAtBooths`; GET frame/voucher dan katalog install belum menyertakan detail relasi                                                                                                                                                                                   |
-| Catalogue/sync       | Create product/frame/voucher memperbarui kolom sync terkait dalam transaction yang sama. PATCH status menjalankan UPDATE resource dan upsert catalogue melalui `Promise.all` tanpa satu transaction, sehingga keduanya dapat berhasil/gagal terpisah. Flag `frame_sync_at` berlaku per tenant, sehingga hanya booth pertama yang polling `GET /desk/sync` yang menerima perubahan frame (lihat [API-desktop.md](API-desktop.md#9-batasan-implementasi)). Sync product dan voucher belum punya endpoint |
-| Upload R2 (tenant/frame) | Upload mendahului validasi booth/insert database. Tenant dan frame sama-sama menghapus file bila insert gagal.                                                                                                                                         |
-| Logging daftar booth | Service masih membaca `booth.length`, padahal repository mengembalikan `{ items, meta }`; log count tidak sesuai dan pemanggilan ini bermasalah pada pemeriksaan tipe TypeScript                                                                                                                            |
+| PATCH frame: slot    | Jumlah slot belum dikunci, `photoIndex` belum dicek unik dan berurutan, dan rotasi diabaikan saat cek batas canvas |
+| Slot: message batas  | Batas sebenarnya 10 slot, tetapi message error menyebut `Maximum 8 slots allowed per frame` |
+| Relasi frame di respons | `GET /frame` dan `GET /frame/custom-frame` belum menyertakan product yang terhubung; belum ada `GET /frame/:id` |
+| `frameType` create   | DTO belum memakai enum dan belum menolak `CUSTOM` pada `POST /frame` |
+| Harga product        | Schema memakai `numeric(12, 2)` dengan representasi runtime string, sedangkan tipe TypeScript diberi `number` dan DTO masih membatasi input integer |
+| PATCH product: `boothIds` kosong | DTO mewajibkan minimal 1 booth, sehingga product tidak bisa dilepas dari semua booth |
+| Respons relasi booth | Hanya GET product yang menyertakan `validAtBooths`; GET frame/voucher dan katalog install belum menyertakan detail relasi |
+| Catalogue/sync       | Create dan PATCH product/frame memperbarui catalogue dalam transaction yang sama. Flag `frame_sync_at` berlaku per tenant, sehingga hanya booth pertama yang polling `GET /desk/sync` yang menerima perubahan frame (lihat [API-desktop.md](API-desktop.md#9-batasan-implementasi)). Sync product dan voucher belum punya endpoint |
+| Upload R2 (tenant/frame) | Upload mendahului validasi product/insert database. Tenant dan frame sama-sama menghapus file bila insert gagal |
 
-Endpoint yang menerima daftar booth untuk create memeriksa keberadaan dan tenant saat membaca, tetapi tidak mengunci baris booth. Pemetaan error foreign key saat insert masih umum seperti dijelaskan per modul. Validasi UUID tidak menggantikan validasi keberadaan atau kepemilikan resource.
+Endpoint yang menerima daftar booth atau product memeriksa keberadaan dan tenant saat membaca, tetapi tidak mengunci baris booth. Pemetaan error foreign key saat insert masih umum seperti dijelaskan per modul. Validasi UUID tidak menggantikan validasi keberadaan atau kepemilikan resource.

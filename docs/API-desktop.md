@@ -1,6 +1,6 @@
 # Snapoose Pro — API Desktop
 
-Endpoint untuk aplikasi desktop booth (Electron): instalasi perangkat, sinkronisasi frame, payment QRIS, session foto, dan heartbeat. Diperbarui pada **1 Desember 2026**.
+Endpoint untuk aplikasi desktop booth (Electron): instalasi perangkat, sinkronisasi frame, payment QRIS, session foto, dan heartbeat. Diperbarui pada **6 Desember 2026**.
 
 Aturan umum (base URL, format respons, format error, validasi) ada di [API.md](API.md). Endpoint dashboard ada di [API-dashboard.md](API-dashboard.md); halaman yang dibuka pelanggan setelah scan QR ada di [API-public.md](API-public.md).
 
@@ -62,7 +62,8 @@ Tenant dan booth selalu diambil dari payload token (`tenantId`, `boothId`), buka
 
 - Diterbitkan oleh `POST /desk/install`. Tidak expired.
 - Aktif selama booth masih aktif, `serialNumber` booth sama dengan `X-DEVICE-ID`, dan `device_token_id` booth sama dengan `jti` token.
-- Pencabutan: install ulang (token lama otomatis tidak berlaku), set `booths.device_token_id` menjadi `NULL`, atau nonaktifkan booth melalui `PATCH /booth/:id/status`.
+- Pencabutan: install ulang (token lama otomatis tidak berlaku), set `booths.device_token_id` menjadi `NULL`, nonaktifkan booth melalui `PATCH /booth/:id` body `{ "isActive": false }`, atau pindahkan booth ke lokasi lain melalui `PATCH /booth/:id` body `{ "locationId": "..." }`.
+- Jika booth dipindah lokasi, `serialNumber` dan `device_token_id` booth dikosongkan. Semua request berikutnya dijawab `401 Device token has been revoked`; desktop harus menampilkan layar instalasi dan menjalankan `POST /desk/install` lagi dengan lokasi baru. Dashboard menolak pemindahan (`409`) selama booth masih memproses payment atau session.
 - Simpan device token di penyimpanan aman Electron (misalnya `safeStorage`), bukan di file teks biasa.
 
 ## 3. Instalasi desktop
@@ -95,7 +96,7 @@ Langkah backend:
 1. Validasi `X-DEVICE-ID`.
 2. Cari booth berdasarkan `boothId`, tenant token, `locationId`, dan `isActive = true`.
 3. Dalam satu transaction: lepas `X-DEVICE-ID` dari booth lain (jika perangkat pindah booth), lalu simpan `serialNumber` dan `device_token_id` baru di booth terpilih.
-4. Ambil product dan frame aktif yang terhubung ke booth. Voucher **tidak** dikirim ke desktop; pelanggan mengetik kode voucher saat membayar.
+4. Ambil product aktif yang terhubung ke booth (`product_booths`), dan frame aktif yang terhubung ke product-product tersebut (`product_frames`). Voucher **tidak** dikirim ke desktop; pelanggan mengetik kode voucher saat membayar.
 5. Terbitkan device token (payload `type: device`, `sub` = `X-DEVICE-ID`, `tenantId`, `boothId`, `userId`, `jti`).
 
 Respons `201`:
@@ -114,7 +115,9 @@ Respons `201`:
 
 Nama field token adalah **`encryptedTokenDevice`**, berbeda dengan `encryptedToken` pada login.
 
-Kedua array berisi record lengkap sesuai schema, tanpa pagination. Produk **tidak memiliki `validAtBooths`**. `price` berupa string desimal. Frame mencakup normal dan custom tanpa pengecekan periode berlaku.
+Kedua array berisi record lengkap sesuai schema, tanpa pagination. Produk **tidak memiliki `validAtBooths`**. `price` berupa string desimal. Frame mencakup normal dan custom tanpa pengecekan periode berlaku, dan setiap frame muncul sekali walaupun terhubung ke beberapa product.
+
+Respons **belum menyertakan pasangan product ↔ frame**. Saat payment, frame wajib terhubung ke product yang dipilih; tanpa data pasangan tersebut desktop belum dapat menyaring frame per product dan bisa mendapat `404 Frame is not available for this product`.
 
 | Status | Message                                                              | Penyebab                                                    |
 | ------ | -------------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -130,12 +133,12 @@ Kedua array berisi record lengkap sesuai schema, tanpa pagination. Produk **tida
 
 Dipanggil desktop secara berkala untuk mengetahui apakah daftar frame berubah. Tanpa body dan query.
 
-Dashboard menandai `catalogues.frame_sync_at = true` setiap kali frame dibuat atau status frame diubah. Endpoint ini:
+Dashboard menandai `catalogues.frame_sync_at = true` ketika frame dibuat, ketika frame diubah lewat `PATCH` (field apa pun), dan ketika `PATCH` product mengirim `boothIds` atau `isActive`. Endpoint ini:
 
 1. Memastikan booth token masih ada dan aktif.
 2. Dalam satu transaction, mengubah `frame_sync_at` dari `true` menjadi `false` secara atomik (`UPDATE ... WHERE frame_sync_at = true RETURNING`).
 3. Jika tidak ada baris yang berubah → `data: null` (tidak ada perubahan).
-4. Jika berubah → `data` berisi **seluruh** frame aktif milik tenant yang terhubung ke booth token.
+4. Jika berubah → `data` berisi **seluruh** frame aktif milik tenant yang terhubung ke product aktif di booth token.
 
 Tidak ada perubahan:
 
@@ -261,7 +264,7 @@ Content-Type: application/json
 | ------------------------ | ------ | -------------------------------------------------------------------------------------------- |
 | Header `Idempotency-Key` | string | Wajib, UUID. Satu key = satu payment. Dibuat desktop sebelum request pertama                 |
 | Body `productId`         | string | UUID v4. Produk aktif milik tenant dan terhubung ke booth token                              |
-| Body `frameId`           | string | UUID v4. Frame aktif milik tenant dan terhubung ke booth token (periode berlaku belum dicek) |
+| Body `frameId`           | string | UUID v4. Frame aktif milik tenant dan terhubung ke **product yang dipilih** (periode berlaku belum dicek) |
 | Body `voucherCode`       | string | Opsional. Kode voucher yang diketik pelanggan. Di-trim dan diubah ke huruf besar, lalu harus 3–50 karakter `A-Z 0-9 _ -` |
 | Body `boothId`           | string | Opsional, UUID v4. Tidak dipakai untuk lookup; hanya dibandingkan saat replay                |
 
@@ -323,7 +326,7 @@ Error:
 | 400    | `Idempotency-Key must be a valid UUID`                      | Header tidak ada / bukan UUID                                   |
 | 400    | Array pesan validasi                                        | Body tidak sesuai DTO, termasuk format `voucherCode` (`Voucher code must be between 3 and 50 characters`, `Voucher code can only contain uppercase letters, numbers, underscores, and hyphens`) |
 | 404    | `Product is not available at this booth`                    | Product tidak aktif / bukan milik tenant / tidak di booth       |
-| 404    | `Frame is not available at this booth`                      | Frame tidak aktif / bukan milik tenant / tidak di booth         |
+| 404    | `Frame is not available for this product`                   | Frame tidak aktif / bukan milik tenant / tidak terhubung ke product yang dipilih |
 | 404    | `Voucher is not available, expired, or out of quota`        | Kode tidak ditemukan, nonaktif, di luar periode, kuota habis, atau tidak berlaku di booth ini |
 | 409    | `Voucher is no longer available`                            | Kuota habis di antara validasi dan penyimpanan                  |
 | 409    | `Idempotency-Key was already used with different data`      | Key dipakai ulang dengan body berbeda                           |
@@ -605,10 +608,10 @@ Rencana yang sudah dibahas (belum diimplementasikan):
 | Bagian               | Kondisi saat ini dan dampaknya |
 | -------------------- | ------------------------------ |
 | Install: device token | `device_token_id` menyimpan `jti` apa adanya. Helper `hashToken` (HMAC-SHA256) sudah ada di `src/common/utils/encrypt.ts` tetapi belum dipakai saat menyimpan maupun memeriksa token |
-| Install: katalog     | Frame tidak dicek periode berlaku, product tidak memiliki `validAtBooths` |
+| Install: katalog     | Frame tidak dicek periode berlaku, product tidak memiliki `validAtBooths`, dan respons belum menyertakan pasangan product ↔ frame |
 | Sync frame: per tenant | Flag `catalogues.frame_sync_at` satu untuk seluruh tenant. Booth pertama yang polling me-reset flag, sehingga booth lain di tenant yang sama tidak pernah menerima perubahan. Perlu flag per booth (misalnya `booths.frame_sync_pending`) |
 | Sync frame: respons hilang | Flag sudah di-reset sebelum desktop menerima respons. Jika respons gagal sampai, perubahan tidak dikirim ulang; desktop perlu mengambil katalog penuh saat start |
-| Sync frame: cakupan  | Hanya create frame dan PATCH status frame yang menyalakan flag. Perubahan relasi booth frame di luar create belum ada endpointnya. Product dan voucher belum punya endpoint sync |
+| Sync frame: cakupan  | Flag menyala saat create frame, PATCH frame (field apa pun), dan PATCH product dengan `boothIds`/`isActive`. Product dan voucher belum punya endpoint sync |
 | Sync frame: query tambahan | Service masih memvalidasi `X-DEVICE-ID` dan mencari booth sebelum sync, padahal guard sudah memeriksa keduanya; satu query tambahan per polling |
 | Payment: QR          | `qrString` berisi URL gambar dari `actions` Midtrans. Jika jawaban Midtrans tidak menyertakan `actions` (kemungkinan pada Status API saat recovery), `qrString` tersimpan `null` sehingga retry terus mendapat `503` sampai QR kedaluwarsa                                                               |
 | Payment: payment macet | Belum ada endpoint pembatalan maupun job rekonsiliasi. Payment `PENDING` yang ditinggalkan saat Midtrans tidak bisa dihubungi tetap menahan kuota voucher sampai webhook Midtrans datang                                                                                                                  |
