@@ -9,16 +9,25 @@ import {
   timestamp,
   boolean,
   primaryKey,
+  index,
 } from 'drizzle-orm/pg-core';
 import { tenants } from './tenant.schema.js';
 import { sql } from 'drizzle-orm';
 import { users } from './user.schema.js';
-import { booths } from './booth.schema.js';
+import { products } from './product.schema.js';
 export const frameCodeSeq = pgSequence('frame_code_seq', {
   startWith: 1,
   increment: 1,
 });
-export type SlotPoint = { x: number; y: number; width: number; height: number };
+export type SlotPoint = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  photoIndex: number;
+  color: string;
+  rotation: number;
+};
 
 export const frames = pgTable('frames', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -56,18 +65,20 @@ export const frames = pgTable('frames', {
   }),
 });
 
-export const frameBooths = pgTable(
-  'frame_booths',
+export const productFrames = pgTable(
+  'product_frames',
   {
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
     frameId: uuid('frame_id')
       .notNull()
       .references(() => frames.id, { onDelete: 'cascade' }),
-    boothId: uuid('booth_id')
-      .notNull()
-      .references(() => booths.id, { onDelete: 'cascade' }),
   },
-  (t) => [primaryKey({ columns: [t.frameId, t.boothId] })],
+  (t) => [
+    primaryKey({ columns: [t.productId, t.frameId] }),
+    index('product_frames_frame_id_idx').on(t.frameId),
+  ],
 );
-
 export type Frame = typeof frames.$inferSelect;
 export type NewFrame = typeof frames.$inferInsert;
