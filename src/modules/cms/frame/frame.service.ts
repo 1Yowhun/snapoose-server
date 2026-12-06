@@ -190,43 +190,67 @@ export class FrameService {
     expectedFrameType: 'BASIC' | 'CUSTOM',
   ) {
     const existing = await this.frameRepository.getFrameById(tenantId, id);
-    if (!existing.frames) throw new NotFoundException('Frames not found');
-    const validFrom = 'validFrom' in data ? data.validFrom : undefined;
-    const validUntil = 'validUntil' in data ? data.validUntil : undefined;
+    if (!existing) throw new NotFoundException('Frame not found');
 
-    if (existing.frames.frameType !== expectedFrameType) {
+    // frame biasa = apa pun selain CUSTOM (STANDARD, BASIC, dll.)
+    const isCustom = existing.frameType === 'CUSTOM';
+    if (isCustom !== (expectedFrameType === 'CUSTOM')) {
       throw new BadRequestException(
-        `Invalid frame type: expected ${expectedFrameType}, got ${existing.frames.frameType}`,
+        isCustom ? 'This is a custom frame' : 'This is not a custom frame',
       );
     }
 
     if (data.slots) {
       this.validateSlotsBounds(
         data.slots,
-        existing.frames.canvasWidth,
-        existing.frames.canvasHeight,
+        existing.canvasWidth,
+        existing.canvasHeight,
       );
     }
-    const voucherUpdate = await this.frameRepository.updateFrame(
+
+    // kalau hanya satu tanggal dikirim, bandingkan dengan yang tersimpan
+    const { validFrom, validUntil } = data as Partial<PatchCustomFrameDto>;
+    if (validFrom || validUntil) {
+      const from = validFrom ? new Date(validFrom) : existing.validFrom;
+      const until = validUntil
+        ? new Date(validUntil)
+        : existing.validUntil;
+      if (from && until && until < from) {
+        throw new BadRequestException(
+          'Valid until must be on or after valid from',
+        );
+      }
+    }
+
+    const frame = await this.frameRepository.updateFrame(
       tenantId,
       id,
       data,
       userId,
     );
     this.logger.log(
-      `Frame status updated: voucherId=${id} tenantId=${tenantId} userId=${userId}`,
+      `Frame updated: frameId=${id} tenantId=${tenantId} userId=${userId}`,
       FrameService.name,
     );
-    return voucherUpdate;
+    return frame;
   }
 
   private validateSlotsBounds(
     slots: Array<{ x: number; y: number; width: number; height: number }>,
     frameWidth: number,
     frameHeight: number,
+    expectedCount?: number,
   ): void {
-    if (slots.length > 10) {
-      throw new BadRequestException('Maximum 8 slots allowed per frame');
+    const MAX_SLOTS = 10;
+    if (slots.length > MAX_SLOTS) {
+      throw new BadRequestException(
+        `Maximum ${MAX_SLOTS} slots allowed per frame`,
+      );
+    }
+    if (expectedCount !== undefined && slots.length !== expectedCount) {
+      throw new BadRequestException(
+        `Slots must contain exactly ${expectedCount} items`,
+      );
     }
     slots.reduce(
       (acc, slot) => {

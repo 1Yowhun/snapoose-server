@@ -15,15 +15,15 @@ import {
 } from '../../../shared/infra/database/schema/frame.schema.js';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DRIZZLE } from '../../../shared/infra/database/drizzle.factory.js';
-import { and, count, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
-import { FilterFrameDto, PatchFrameDto } from '../../../dto/frame.dto.js';
-import { PaginatedResult } from '../../../common/interface/pagination.interface.js';
-import { catalogues } from '../../../shared/infra/database/schema/catalogue.schema.js';
-import { products } from '../../../shared/infra/database/schema/product.schema.js';
+import { and, count, desc, eq, inArray, isNotNull, ne } from 'drizzle-orm';
 import {
-  markFrameSync,
-  markProductSync,
-} from '../../../shared/infra/database/catalogue-sync.js';
+  FilterFrameDto,
+  PatchCustomFrameDto,
+  PatchFrameDto,
+} from '../../../dto/frame.dto.js';
+import { PaginatedResult } from '../../../common/interface/pagination.interface.js';
+import { products } from '../../../shared/infra/database/schema/product.schema.js';
+import { markFrameSync } from '../../../shared/infra/database/catalogue-sync.js';
 
 export class FrameRepository {
   constructor(
@@ -57,7 +57,7 @@ export class FrameRepository {
             frameId: newFrame.id,
           })),
         );
-        await this.markFrameSync(tx, data.tenantId);
+        await markFrameSync(tx, data.tenantId);
 
         return newFrame;
       });
@@ -187,18 +187,25 @@ export class FrameRepository {
     const [row] = await this.db
       .select()
       .from(frames)
-      .leftJoin(productFrames, eq(frames.id, productFrames.frameId))
-      .where(and(eq(frames.tenantId, tenantId), eq(frames.id, id)));
+      .where(and(eq(frames.tenantId, tenantId), eq(frames.id, id)))
+      .limit(1);
     return row ?? null;
   }
 
   async updateFrame(
     tenantId: string,
     id: string,
-    data: PatchFrameDto,
+    data: PatchFrameDto | PatchCustomFrameDto,
     userId: string,
   ) {
-    const { productIds, ...framesData } = data;
+    // validFrom/validUntil hanya ada di PatchCustomFrameDto; ubah string ISO menjadi Date
+    const { productIds, validFrom, validUntil, ...rest } =
+      data as PatchCustomFrameDto;
+    const framesData = {
+      ...rest,
+      ...(validFrom !== undefined && { validFrom: new Date(validFrom) }),
+      ...(validUntil !== undefined && { validUntil: new Date(validUntil) }),
+    };
     const uniqueProductIds = productIds ? [...new Set(productIds)] : undefined;
     const hasFrameChanges = Object.keys(framesData).length > 0;
 
@@ -238,27 +245,12 @@ export class FrameRepository {
         }
       }
 
+      // perubahan apa pun pada frame (nama, slot, periode, status, product) harus disinkronkan ke desktop
       if (hasFrameChanges || uniqueProductIds !== undefined) {
-        await markProductSync(tx, tenantId);
-      }
-      if (uniqueProductIds !== undefined || framesData.isActive !== undefined) {
         await markFrameSync(tx, tenantId);
       }
 
       return updateFrame;
     });
-  }
-
-  private async markFrameSync(
-    db: Pick<NodePgDatabase, 'insert'>,
-    tenantId: string,
-  ) {
-    await db
-      .insert(catalogues)
-      .values({ tenantId, frameSync: sql`now()`, frameSyncAt: true })
-      .onConflictDoUpdate({
-        target: catalogues.tenantId,
-        set: { frameSync: sql`now()`, frameSyncAt: true },
-      });
   }
 }
