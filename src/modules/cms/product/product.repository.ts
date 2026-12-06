@@ -17,6 +17,7 @@ import { FilterProductDto, PatchProductDto } from '../../../dto/product.dto.js';
 import { PaginatedResult } from '../../../common/interface/pagination.interface.js';
 import { booths } from '../../../shared/infra/database/schema/booth.schema.js';
 import { catalogues } from '../../../shared/infra/database/schema/catalogue.schema.js';
+import { markFrameSync, markProductSync } from '../../../shared/infra/database/catalogue-sync.js';
 
 type BoothSummary = { id: string; name: string };
 export type ProductWithBooths = Product & { validAtBooths: BoothSummary[] };
@@ -81,72 +82,48 @@ export class ProductRepository {
     return row ?? null;
   }
 
-  async updateProduct(
-    tenantId: string,
-    id: string,
-    data: PatchProductDto,
-    userId: string,
-  ) {
+  async updateProduct(tenantId: string, id: string, data: PatchProductDto, userId: string) {
     const { boothIds, ...productData } = data;
+    const uniqueBoothIds = boothIds ? [...new Set(boothIds)] : undefined;
+    const hasProductChanges = Object.keys(productData).length > 0;
+
     return this.db.transaction(async (tx) => {
-      if (boothIds !== undefined && boothIds.length > 0) {
-        const uniqueBoothIds = [...new Set(boothIds)];
+      if (uniqueBoothIds?.length) {
         const validBooths = await tx
           .select({ id: booths.id })
           .from(booths)
-          .where(
-            and(
-              eq(booths.tenantId, tenantId),
-              inArray(booths.id, uniqueBoothIds),
-            ),
-          );
+          .where(and(eq(booths.tenantId, tenantId), inArray(booths.id, uniqueBoothIds)));
         if (validBooths.length !== uniqueBoothIds.length) {
           throw new BadRequestException(
             'One or more booths were not found or do not belong to this tenant',
           );
         }
-
-        let updatedProduct;
-        if (Object.keys(productData).length > 0) {
-          [updatedProduct] = await tx
-            .update(products)
-            .set({ ...productData, updatedBy: userId })
-            .where(and(eq(products.tenantId, tenantId), eq(products.id, id)))
-            .returning();
-          await tx
-            .insert(catalogues)
-            .values({ tenantId: tenantId, productSync: sql`now()` })
-            .onConflictDoUpdate({
-              target: catalogues.tenantId,
-              set: { productSync: sql`now()` },
-            });
-        } else {
-          // Jika request PATCH hanya mengirim { boothIds: [...] } tanpa mengubah nama/harga produk
-          [updatedProduct] = await tx
-            .select()
-            .from(products)
-            .where(and(eq(products.tenantId, tenantId), eq(products.id, id)))
-            .limit(1);
-        }
-
-        if (!updatedProduct) {
-          throw new NotFoundException('Product not found');
-        }
-        if (boothIds !== undefined) {
-          await tx.delete(productBooths).where(eq(productBooths.productId, id));
-
-          const uniqueBoothIds = [...new Set(boothIds)];
-          if (uniqueBoothIds.length > 0) {
-            await tx.insert(productBooths).values(
-              uniqueBoothIds.map((boothId) => ({
-                productId: id,
-                boothId,
-              })),
-            );
-          }
-        }
-        return updatedProduct;
       }
+
+      const [updatedProduct] = await tx
+        .update(products)
+        .set({ ...productData, updatedBy: userId })
+        .where(and(eq(products.tenantId, tenantId), eq(products.id, id)))
+        .returning();
+      if (!updatedProduct) throw new NotFoundException('Product not found');
+
+      if (uniqueBoothIds !== undefined) {
+        await tx.delete(productBooths).where(eq(productBooths.productId, id));
+        if (uniqueBoothIds.length > 0) {
+          await tx.insert(productBooths).values(
+            uniqueBoothIds.map((boothId) => ({ productId: id, boothId })),
+          );
+        }
+      }
+
+      if (hasProductChanges || uniqueBoothIds !== undefined) {
+        await markProductSync(tx, tenantId);
+      }
+      if (uniqueBoothIds !== undefined || productData.isActive !== undefined) {
+        await markFrameSync(tx, tenantId);
+      }
+
+      return updatedProduct;
     });
   }
 
