@@ -8,6 +8,8 @@ import {
   CreateCustomFrameDto,
   CreateFrameDto,
   FilterFrameDto,
+  PatchCustomFrameDto,
+  PatchFrameDto,
 } from '../../../dto/frame.dto.js';
 import { FrameRepository } from './frame.repository.js';
 import { RequestUser } from '../../../entity/requestUser.entity.js';
@@ -50,27 +52,37 @@ export class FrameService {
     tenantId: string,
   ) {
     const id = randomUUID();
-    const { boothIds, ...frameDetails } = data;
+    const { productIds, slots, ...frameDetails } = data;
     const ext = extname(file.originalname).toLowerCase() || '.png';
-    const size = await this.readImageSize(file.buffer);
-    if (!size?.width || !size?.height) {
+    const { width, height } = await this.readImageSize(file.buffer);
+    if (!width || !height || width <= 0 || height <= 0) {
       throw new BadRequestException('Invalid image dimensions');
     }
+
+    // validasi slot terhadap frame, jikalau x + width melebihi width maka error
+    // dan kalau engga error maka akan disimpan value tersebut di maxRight dengan pakai juga
+    // Math.max untuk sebagai checkpoint terhadap batas yang mendekati dengan width dan height frame
+    this.validateSlotsBounds(slots, width, height);
+
     const key = `tenants/${tenantId}/frames/${id}${ext}`;
     await this.storage.upload(key, file.buffer, file.mimetype);
     const payload: NewFrame = {
       ...frameDetails,
+      slots,
       id,
       tenantId,
-      canvasHeight: size.height,
-      canvasWidth: size.width,
+      canvasHeight: height,
+      canvasWidth: width,
       overlayUrl: key,
       createdBy: userId,
       updatedBy: userId,
     };
 
     try {
-      const frame = await this.frameRepository.createFrameDB(payload, boothIds);
+      const frame = await this.frameRepository.createFrameDB(
+        payload,
+        productIds,
+      );
       this.logger.log(
         `Frame created: frameId=${frame.id} tenantId=${tenantId} userId=${userId}`,
         FrameService.name,
@@ -94,22 +106,26 @@ export class FrameService {
     user: RequestUser,
   ) {
     const id = randomUUID();
-    const { boothIds, ...frameDetails } = data;
+    const { productIds, slots, ...frameDetails } = data;
     const ext = extname(file.originalname).toLowerCase() || '.png';
-    const size = await this.readImageSize(file.buffer);
-    if (!size?.width || !size?.height) {
+    const { width, height } = await this.readImageSize(file.buffer);
+    if (!width || !height || width <= 0 || height <= 0) {
       throw new BadRequestException('Invalid image dimensions');
     }
+
+    this.validateSlotsBounds(slots, width, height);
+
     const key = `tenants/${user.tenantId}/frames/${id}${ext}`;
     await this.storage.upload(key, file.buffer, file.mimetype);
 
     const payload = {
       ...frameDetails,
+      slots,
       tenantId: user.tenantId,
       overlayUrl: key,
       frameType: 'CUSTOM',
-      canvasHeight: size.height,
-      canvasWidth: size.width,
+      canvasHeight: height,
+      canvasWidth: width,
       validFrom: data.validFrom ? new Date(data.validFrom) : null,
       validUntil: data.validUntil ? new Date(data.validUntil) : null,
       createdBy: user.sub,
@@ -117,7 +133,10 @@ export class FrameService {
     };
 
     try {
-      const frame = await this.frameRepository.createFrameDB(payload, boothIds);
+      const frame = await this.frameRepository.createFrameDB(
+        payload,
+        productIds,
+      );
       this.logger.log(
         `Frame created: frameId=${frame.id} tenantId=${user.tenantId} userId=${user.sub}`,
         FrameService.name,
@@ -163,25 +182,71 @@ export class FrameService {
     return getAllPhoto;
   }
 
-  async patchVoucherActive(
+  async updateData(
     tenantId: string,
     id: string,
-    isActive: boolean,
+    data: PatchFrameDto | PatchCustomFrameDto,
     userId: string,
+    expectedFrameType: 'BASIC' | 'CUSTOM',
   ) {
-    const voucher = await this.frameRepository.getFrameById(tenantId, id);
-    if (!voucher) throw new NotFoundException('Voucher not found');
+    const existing = await this.frameRepository.getFrameById(tenantId, id);
+    if (!existing.frames) throw new NotFoundException('Frames not found');
+    const validFrom = 'validFrom' in data ? data.validFrom : undefined;
+    const validUntil = 'validUntil' in data ? data.validUntil : undefined;
 
-    const voucherUpdate = await this.frameRepository.updateActive(
+    if (existing.frames.frameType !== expectedFrameType) {
+      throw new BadRequestException(
+        `Invalid frame type: expected ${expectedFrameType}, got ${existing.frames.frameType}`,
+      );
+    }
+
+    if (data.slots) {
+      this.validateSlotsBounds(
+        data.slots,
+        existing.frames.canvasWidth,
+        existing.frames.canvasHeight,
+      );
+    }
+    const voucherUpdate = await this.frameRepository.updateFrame(
       tenantId,
       id,
-      isActive,
+      data,
       userId,
     );
     this.logger.log(
-      `Frame status updated: voucherId=${id} tenantId=${tenantId} userId=${userId} isActive=${isActive}`,
+      `Frame status updated: voucherId=${id} tenantId=${tenantId} userId=${userId}`,
       FrameService.name,
     );
     return voucherUpdate;
+  }
+
+  private validateSlotsBounds(
+    slots: Array<{ x: number; y: number; width: number; height: number }>,
+    frameWidth: number,
+    frameHeight: number,
+  ): void {
+    if (slots.length > 10) {
+      throw new BadRequestException('Maximum 8 slots allowed per frame');
+    }
+    slots.reduce(
+      (acc, slot) => {
+        if (slot.x < 0 || slot.y < 0) {
+          throw new BadRequestException('Slot coordinates cannot be negative');
+        }
+
+        const rightEdge = slot.x + slot.width;
+        const bottomEdge = slot.y + slot.height;
+
+        if (rightEdge > frameWidth || bottomEdge > frameHeight) {
+          throw new BadRequestException('Slot exceeds frame boundaries');
+        }
+
+        return {
+          maxRight: Math.max(acc.maxRight, rightEdge),
+          maxBottom: Math.max(acc.maxBottom, bottomEdge),
+        };
+      },
+      { maxRight: 0, maxBottom: 0 },
+    );
   }
 }

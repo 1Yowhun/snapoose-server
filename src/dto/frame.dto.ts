@@ -14,14 +14,21 @@ import {
   Max,
   ArrayUnique,
   IsUUID,
+  IsHexColor,
+  IsOptional,
+  IsBoolean,
 } from 'class-validator';
 import { BadRequestException } from '@nestjs/common';
+import { OmitType, PartialType } from '@nestjs/mapped-types';
 
 export class SlotDto {
   @IsInt() x: number;
   @IsInt() y: number;
   @IsInt() width: number;
   @IsInt() height: number;
+  @IsInt() photoIndex: number;
+  @IsHexColor() color: string;
+  @IsInt() rotation: number;
 }
 
 export class CreateFrameDto {
@@ -42,20 +49,20 @@ export class CreateFrameDto {
         try {
           parsed = JSON.parse(value);
         } catch {
-          throw new BadRequestException('Booth IDs must be a valid JSON array');
+          throw new BadRequestException(
+            'Product IDs must be a valid JSON array',
+          );
         }
       }
       return parsed;
     },
     { toClassOnly: true },
   )
-  @IsArray({ message: 'Booth IDs must be an array' })
-  @ArrayMinSize(1, { message: 'At least one Booth ID is required' })
-  @ArrayUnique({
-    message: 'Booth IDs must not contain duplicates',
-  })
-  @IsUUID('4', { each: true, message: 'Each Booth ID must be a valid UUID' })
-  boothIds: string[];
+  @IsArray({ message: 'Product IDs must be an array' })
+  @ArrayMinSize(1, { message: 'At least one Product ID is required' })
+  @ArrayUnique({ message: 'Product IDs must not contain duplicates' })
+  @IsUUID('4', { each: true, message: 'Each Product ID must be a valid UUID' })
+  productIds: string[];
 
   @Transform(
     ({ value }) => {
@@ -93,20 +100,20 @@ export class CreateCustomFrameDto {
         try {
           parsed = JSON.parse(value);
         } catch {
-          throw new BadRequestException('Booth IDs must be a valid JSON array');
+          throw new BadRequestException(
+            'Product IDs must be a valid JSON array',
+          );
         }
       }
       return parsed;
     },
     { toClassOnly: true },
   )
-  @IsArray({ message: 'Booth IDs must be an array' })
-  @ArrayMinSize(1, { message: 'At least one Booth ID is required' })
-  @ArrayUnique({
-    message: 'Booth IDs must not contain duplicates',
-  })
-  @IsUUID('4', { each: true, message: 'Each Booth ID must be a valid UUID' })
-  boothIds: string[];
+  @IsArray({ message: 'Product IDs must be an array' })
+  @ArrayMinSize(1, { message: 'At least one Product ID is required' })
+  @ArrayUnique({ message: 'Product IDs must not contain duplicates' })
+  @IsUUID('4', { each: true, message: 'Each Product ID must be a valid UUID' })
+  productIds: string[];
 
   @Transform(
     ({ value }) => {
@@ -160,4 +167,35 @@ export class FilterFrameDto {
   @Min(1, { message: 'Limit must be greater than or equal to 1' })
   @Max(20, { message: 'Limit must not exceed 20' })
   limit? = 20;
+}
+
+export class PatchFrameDto extends PartialType(
+  OmitType(CreateFrameDto, ['frameType'] as const),
+) {
+  @IsOptional()
+  @IsBoolean({ message: 'isActive must be a boolean (true or false)' })
+  isActive?: boolean;
+}
+
+export class PatchCustomFrameDto extends PartialType(CreateCustomFrameDto) {
+  @IsOptional()
+  @IsBoolean({ message: 'isActive must be a boolean (true or false)' })
+  isActive?: boolean;
+
+  @IsOptional()
+  @IsDateString(
+    { strict: true, strictSeparator: true },
+    { message: 'Valid from must be a valid ISO 8601 date string' },
+  )
+  validFrom: string;
+
+  @IsOptional()
+  @IsDateString(
+    { strict: true, strictSeparator: true },
+    { message: 'Valid until must be a valid ISO 8601 date string' },
+  )
+  @IsDateOnOrAfter('validFrom', {
+    message: 'Valid until must be on or after valid from',
+  })
+  validUntil: string;
 }
