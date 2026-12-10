@@ -1,0 +1,1 @@
+ALTER TABLE "vouchers" ALTER COLUMN "is_active" SET DEFAULT true;

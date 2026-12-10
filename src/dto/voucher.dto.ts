@@ -16,6 +16,8 @@ import {
   ArrayUnique,
   IsUUID,
   Equals,
+  Length,
+  Matches,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import {
@@ -184,4 +186,19 @@ export class VoucherFilterDto {
   @Min(1, { message: 'Limit must be greater than or equal to 1' })
   @Max(100, { message: 'Limit must not exceed 100' })
   limit? = 20;
+}
+
+export class validateVouhcerDto {
+  @IsString({ message: 'Voucher code must be a string' })
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
+  @Length(3, 50, {
+    message: 'Voucher code must be between 3 and 50 characters',
+  })
+  @Matches(/^[A-Z0-9_-]+$/, {
+    message:
+      'Voucher code can only contain uppercase letters, numbers, underscores, and hyphens',
+  })
+  voucherCode: string;
 }

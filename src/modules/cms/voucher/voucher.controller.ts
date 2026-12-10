@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Header,
+  Headers,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -11,13 +12,18 @@ import {
 } from '@nestjs/common';
 import { VoucherService } from './voucher.service.js';
 import { CurrentUser } from '../../../common/decorators/currentUser.decorator.js';
-import { RequestUser } from '../../../entity/requestUser.entity.js';
+import {
+  RequestDevice,
+  RequestUser,
+} from '../../../entity/requestUser.entity.js';
 import {
   CreateVoucherDto,
   VoucherFilterDto,
+  validateVouhcerDto,
 } from '../../../dto/voucher.dto.js';
 import { ResponseMessage } from '../../../common/decorators/metadata.decorator.js';
 import { SetActiveDto } from '../../../dto/setActive.dto.js';
+import { DeviceOnly } from '../../../common/decorators/device.decorator.js';
 
 @Controller('voucher')
 export class VoucherController {
@@ -57,5 +63,15 @@ export class VoucherController {
     @Query() filter: VoucherFilterDto,
   ) {
     return await this.voucherService.getVoucherList(user.tenantId, filter);
+  }
+
+  @DeviceOnly()
+  @Post('validate')
+  @ResponseMessage('Voucher is valid')
+  async validateVouhcer(
+    @Body() dto: validateVouhcerDto,
+    @CurrentUser() user: RequestDevice,
+  ) {
+    return await this.voucherService.voucherValidation(user, dto);
   }
 }

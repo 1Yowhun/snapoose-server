@@ -9,8 +9,9 @@ import { VoucherRepository } from './voucher.repository.js';
 import {
   CreateVoucherDto,
   VoucherFilterDto,
+  validateVouhcerDto,
 } from '../../../dto/voucher.dto.js';
-import { TenantRepository } from '../../tenant/tenant.repository.js';
+import { RequestDevice } from '../../../entity/requestUser.entity.js';
 
 @Injectable()
 export class VoucherService {
@@ -79,5 +80,23 @@ export class VoucherService {
       VoucherService.name,
     );
     return voucherUpdate;
+  }
+
+  async voucherValidation(
+    data: RequestDevice,
+    dto: validateVouhcerDto,
+  ) {
+    const { tenantId, boothId } = data;
+    const { voucherCode } = dto;
+    const voucher = await this.voucherRepository.getVoucherByCode(
+      tenantId,
+      voucherCode,
+      boothId,
+    );
+
+    if (!voucher)
+      throw new NotFoundException('Voucher is not available, expired, or out of quota');
+
+    return voucher;
   }
 }
