@@ -10,9 +10,10 @@ import { JwtService } from '@nestjs/jwt';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
 import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
-import { createDecipheriv } from 'node:crypto';
+import { createDecipheriv, createHash } from 'node:crypto';
 import { IS_DEVICE_KEY } from '../decorators/device.decorator.js';
 import { AppRepository } from '../../app.repository.js';
+import { hashValue } from '../utils/encrypt.js';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -60,7 +61,6 @@ export class AuthGuard implements CanActivate {
       ]) ?? false;
     const isDeviceToken = payload.type === 'device';
 
-
     // Device token hanya untuk endpoint desktop, user token sebaliknya
     if (isDeviceRoute !== isDeviceToken) {
       throw new ForbiddenException(
@@ -78,7 +78,13 @@ export class AuthGuard implements CanActivate {
 
   private async verifyDevice(request: Request, payload: any) {
     const deviceId = request.headers['x-device-id'];
-    if (typeof deviceId !== 'string' || deviceId.trim() !== payload.sub)
+
+    if (typeof deviceId !== 'string')
+      throw new UnauthorizedException('X-DEVICE-ID must string');
+
+    const hashDeviceId = hashValue(deviceId);
+
+    if (hashDeviceId !== payload.sub)
       throw new UnauthorizedException('X-DEVICE-ID does not match the token');
 
     if (!payload.jti || !payload.tenantId)

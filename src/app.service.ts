@@ -5,12 +5,12 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AppLogger } from './common/logger.service.js';
 import { AppRepository } from './app.repository.js';
 import { RequestDevice, RequestUser } from './entity/requestUser.entity.js';
 import { CreateInstallDto } from './dto/install.dto.js';
-import { encryptAccessToken } from './common/utils/encrypt.js';
+import { encryptAccessToken, hashValue } from './common/utils/encrypt.js';
 
 @Injectable()
 export class AppService {
@@ -44,10 +44,11 @@ export class AppService {
       );
 
     // jti baru menggantikan token lama device/booth ini
-    const tokenId = randomUUID();
+    const tokenId = hashValue(randomBytes(32).toString('base64url'));
+    const hashDeviceId = hashValue(deviceId);
     await this.appRepository.bindDevice(
       user.tenantId,
-      deviceId,
+      hashDeviceId,
       dto.boothId,
       tokenId,
       user.sub,
@@ -62,7 +63,7 @@ export class AppService {
     const deviceToken = await this.jwt.signAsync(
       {
         type: 'device',
-        sub: deviceId,
+        sub: hashDeviceId,
         tenantId: user.tenantId,
         boothId: dto.boothId,
         userId: user.sub,

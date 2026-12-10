@@ -24,6 +24,13 @@ export class AppController {
     return `hello private`;
   }
 
+  @DeviceOnly()
+  @Get('/private/desk')
+  @ResponseMessage('Protected device endpoint accessed successfully')
+  async getDeviceTest(@Headers('x-device-id') serialNumber: string) {
+    return `hello ${serialNumber}`;
+  }
+
   // Butuh user token (hasil login); mengembalikan device token untuk desktop
   @Post('/desk/install')
   @ResponseMessage('Desktop Installation successfully')
