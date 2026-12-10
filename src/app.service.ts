@@ -46,7 +46,6 @@ export class AppService {
         'Booth was not founded, inactive, or outside the selected locations',
       );
 
-    // jti baru menggantikan token lama device/booth ini
     const tokenId = hashValue(
       randomBytes(32).toString('base64url'),
       this.secretHash,
@@ -65,7 +64,6 @@ export class AppService {
       dto.boothId,
     );
 
-    // Tanpa expiresIn: device token tidak expired, validitas dicek di AuthGuard
     const deviceToken = await this.jwt.signAsync(
       {
         type: 'device',
