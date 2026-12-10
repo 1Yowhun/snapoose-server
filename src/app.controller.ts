@@ -27,8 +27,8 @@ export class AppController {
   @DeviceOnly()
   @Get('/private/desk')
   @ResponseMessage('Protected device endpoint accessed successfully')
-  async getDeviceTest(@Headers('x-device-id') serialNumber: string) {
-    return `hello ${serialNumber}`;
+  async getDeviceTest() {
+    return `hello device`;
   }
 
   // Butuh user token (hasil login); mengembalikan device token untuk desktop
@@ -47,10 +47,7 @@ export class AppController {
   @Get('/desk/sync')
   @ResponseMessage('Desktop synchronize data successfully')
   @Header('content-type', 'application/json')
-  async sync(
-    @CurrentUser() user: RequestDevice,
-    @Headers('x-device-id') serialNumber: string,
-  ) {
-    return this.appService.syncFrameData(user, serialNumber);
+  async sync(@CurrentUser() user: RequestDevice) {
+    return this.appService.syncFrameData(user);
   }
 }

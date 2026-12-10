@@ -14,12 +14,15 @@ import { encryptAccessToken, hashValue } from './common/utils/encrypt.js';
 
 @Injectable()
 export class AppService {
+  private readonly secretHash: string;
   constructor(
     private readonly logger: AppLogger,
     private readonly appRepository: AppRepository,
     private readonly jwt: JwtService,
     private readonly configService: ConfigService,
-  ) {}
+  ) {
+    this.secretHash = this.configService.getOrThrow<string>('SECRET_HASH');
+  }
 
   async installationDevice(
     user: RequestUser,
@@ -44,8 +47,11 @@ export class AppService {
       );
 
     // jti baru menggantikan token lama device/booth ini
-    const tokenId = hashValue(randomBytes(32).toString('base64url'));
-    const hashDeviceId = hashValue(deviceId);
+    const tokenId = hashValue(
+      randomBytes(32).toString('base64url'),
+      this.secretHash,
+    );
+    const hashDeviceId = hashValue(deviceId, this.secretHash);
     await this.appRepository.bindDevice(
       user.tenantId,
       hashDeviceId,
@@ -82,14 +88,7 @@ export class AppService {
     return { ...catalog, encryptedTokenDevice };
   }
 
-  async syncFrameData(user: RequestDevice, serialNumber: string) {
-    const deviceId = serialNumber?.trim();
-    if (!deviceId) throw new BadRequestException('X-DEVICE-ID is required');
-    if (deviceId.length > 50)
-      throw new BadRequestException(
-        'X-DEVICE-ID must not exceed 50 characters',
-      );
-
+  async syncFrameData(user: RequestDevice) {
     const booth = await this.appRepository.findInstallableBooths(
       user.tenantId,
       user.boothId,
@@ -107,14 +106,14 @@ export class AppService {
 
     if (frames === null) {
       this.logger.debug(
-        `Frame sync skipped (no changes): deviceId=${deviceId} tenantId=${user.tenantId} boothId=${user.boothId}`,
+        `Frame sync skipped (no changes): tenantId=${user.tenantId} boothId=${user.boothId}`,
         AppService.name,
       );
       return null;
     }
 
     this.logger.log(
-      `Frame synced: deviceId=${deviceId} tenantId=${user.tenantId} boothId=${user.boothId} frames=${frames.length}`,
+      `Frame synced: tenantId=${user.tenantId} boothId=${user.boothId} frames=${frames.length}`,
       AppService.name,
     );
     return frames;

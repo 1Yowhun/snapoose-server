@@ -18,6 +18,7 @@ import { hashValue } from '../utils/encrypt.js';
 @Injectable()
 export class AuthGuard implements CanActivate {
   private readonly secretKey: Buffer;
+  private readonly secretHash: string;
   constructor(
     private readonly jwt: JwtService,
     private reflector: Reflector,
@@ -28,6 +29,8 @@ export class AuthGuard implements CanActivate {
     if (!key)
       throw new UnauthorizedException('Encryption key is not configured');
     this.secretKey = Buffer.from(key, 'hex');
+
+    this.secretHash = this.configService.getOrThrow<string>('SECRET_HASH');
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -77,12 +80,12 @@ export class AuthGuard implements CanActivate {
   }
 
   private async verifyDevice(request: Request, payload: any) {
-    const deviceId = request.headers['x-device-id'];
+    const rawDeviceId = request.headers['x-device-id'];
+    const deviceId = typeof rawDeviceId === 'string' ? rawDeviceId.trim() : '';
 
-    if (typeof deviceId !== 'string')
-      throw new UnauthorizedException('X-DEVICE-ID must string');
+    if (!deviceId) throw new UnauthorizedException('X-DEVICE-ID is required');
 
-    const hashDeviceId = hashValue(deviceId);
+    const hashDeviceId = hashValue(deviceId, this.secretHash);
 
     if (hashDeviceId !== payload.sub)
       throw new UnauthorizedException('X-DEVICE-ID does not match the token');
