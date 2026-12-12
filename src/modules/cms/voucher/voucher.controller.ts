@@ -9,6 +9,8 @@ import {
   Patch,
   Post,
   Query,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
 import { VoucherService } from './voucher.service.js';
 import { CurrentUser } from '../../../common/decorators/currentUser.decorator.js';
@@ -37,7 +39,18 @@ export class VoucherController {
     @CurrentUser()
     user: RequestUser,
   ) {
-    await this.voucherService.postVoucher(user.tenantId, dto, user.sub);
+    const { newVoucher, csvBuffer } = await this.voucherService.postVoucher(
+      user.tenantId,
+      dto,
+      user.sub,
+    );
+    if (csvBuffer) {
+      return new StreamableFile(csvBuffer, {
+        type: 'text/csv; charset=utf-8',
+        disposition: `attachment; filename="vouchers-${dto.voucherCode.toUpperCase()}.csv"`,
+      });
+    }
+    return newVoucher;
   }
 
   @ResponseMessage('Voucher status updated successfully')

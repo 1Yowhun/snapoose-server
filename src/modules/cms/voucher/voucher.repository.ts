@@ -18,7 +18,6 @@ import {
   count,
   desc,
   eq,
-  exists,
   gt,
   gte,
   inArray,
@@ -33,6 +32,7 @@ import { catalogues } from '../../../shared/infra/database/schema/catalogue.sche
 import { booths } from '../../../shared/infra/database/schema/booth.schema.js';
 import { withinPeriod } from '../../../common/utils/withInPeriod.js';
 import { setWibTime } from '../../../common/utils/wibDate.js';
+import { convertCSV } from '../../../common/utils/csv.js';
 
 export class VoucherRepository {
   constructor(@Inject(DRIZZLE) private readonly db: NodePgDatabase) {}
@@ -64,7 +64,10 @@ export class VoucherRepository {
           }
         }
 
-        const [newVoucher] = await tx.insert(vouchers).values(payload).returning();
+        const [newVoucher] = await tx
+          .insert(vouchers)
+          .values(payload)
+          .returning();
 
         if (uniqueBoothIds.length > 0) {
           await tx.insert(voucherBooths).values(
@@ -75,7 +78,14 @@ export class VoucherRepository {
           );
         }
 
-        return newVoucher;
+        const csvBuffer = payload.voucherChildren?.length
+          ? convertCSV(payload.voucherChildren)
+          : null;
+
+        return {
+          newVoucher,
+          csvBuffer,
+        };
       });
     } catch (e: any) {
       if (e instanceof HttpException) throw e;
