@@ -48,8 +48,7 @@ export class PaymentService {
     );
     if (existing) return this.replay(existing, dto);
 
-    const [frame, product, voucher] = await Promise.all([
-      this.paymentRepository.findFrame(tenantId, dto.productId, dto.frameId),
+    const [product, voucher] = await Promise.all([
       this.paymentRepository.findProduct(tenantId, boothId, dto.productId),
       dto.voucherCode
         ? this.paymentRepository.findVoucher(tenantId, boothId, dto.voucherCode)
@@ -57,8 +56,6 @@ export class PaymentService {
     ]);
     if (!product)
       throw new NotFoundException('Product is not available at this booth');
-    if (!frame)
-      throw new NotFoundException('Frame is not available for this product');
     if (dto.voucherCode && !voucher)
       throw new NotFoundException(
         'Voucher is not available, expired, or out of quota',
@@ -72,12 +69,12 @@ export class PaymentService {
           tenantId,
           boothId,
           productId: product.id,
-          frameId: frame.id,
           voucherId: voucher?.id ?? null,
           voucherCode: voucher?.voucherCode ?? null,
           idempotencyKey,
         },
         Math.round(Number(product.price)),
+        voucher?.mode || null,
       );
     } catch (e: any) {
       // Dua request dengan key sama masuk bersamaan; yang kalah ambil hasil yang menang
@@ -224,7 +221,6 @@ export class PaymentService {
   private async replay(existing: Payment, dto: PaymentDto) {
     const same =
       existing.productId === dto.productId &&
-      existing.frameId === dto.frameId &&
       existing.voucherCode === (dto.voucherCode ?? null) &&
       (!dto.boothId || existing.boothId === dto.boothId);
     if (!same)
