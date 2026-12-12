@@ -241,7 +241,7 @@ export class FrameService {
     frameHeight: number,
     expectedCount?: number,
   ): void {
-    const MAX_SLOTS = 10;
+    const MAX_SLOTS = 8;
     if (slots.length > MAX_SLOTS) {
       throw new BadRequestException(
         `Maximum ${MAX_SLOTS} slots allowed per frame`,
