@@ -5,6 +5,7 @@ import { and, eq, inArray, ne, notInArray } from 'drizzle-orm';
 import {
   productFrames,
   frames,
+  Frame,
 } from './shared/infra/database/schema/frame.schema.js';
 import {
   products,
@@ -116,39 +117,48 @@ export class AppRepository {
   }
 
   async getDataByBooth(tenantId: string, boothId: string) {
-    const [availableProducts, availableFrames] = await Promise.all([
+    const [availableProducts, frameRows] = await Promise.all([
       this.db
-        .select()
+        .select({
+          product: products,
+        })
         .from(products)
-        .where(
+        .innerJoin(
+          productBooths,
           and(
-            eq(products.tenantId, tenantId),
-            eq(products.isActive, true),
-            inArray(
-              products.id,
-              this.db
-                .select({ productId: productBooths.productId })
-                .from(productBooths)
-                .where(eq(productBooths.boothId, boothId)),
-            ),
+            eq(productBooths.productId, products.id),
+            eq(productBooths.boothId, boothId),
           ),
+        )
+        .where(
+          and(eq(products.tenantId, tenantId), eq(products.isActive, true)),
         ),
 
       this.db
-        .select()
-        .from(frames)
-        .where(
+        .select({ productId: productFrames.productId, frame: frames })
+        .from(productFrames)
+        .innerJoin(frames, eq(frames.id, productFrames.frameId))
+        .innerJoin(
+          productBooths,
           and(
-            eq(frames.tenantId, tenantId),
-            eq(frames.isActive, true),
-            inArray(frames.id, this.frameIdsForBooth(this.db, tenantId, boothId)),
+            eq(productBooths.productId, productFrames.productId),
+            eq(productBooths.boothId, boothId),
           ),
-        ),
+        )
+        .where(and(eq(frames.tenantId, tenantId), eq(frames.isActive, true))),
     ]);
 
+    const framesByProduct = new Map<string, Frame[]>();
+    for (const { productId, frame } of frameRows) {
+      const list = framesByProduct.get(productId) ?? [];
+      list.push(frame);
+      framesByProduct.set(productId, list);
+    }
     return {
-      products: availableProducts,
-      frames: availableFrames,
+      products: availableProducts.map(({ product }) => ({
+        ...product,
+        frames: framesByProduct.get(product.id) ?? [],
+      })),
     };
   }
 

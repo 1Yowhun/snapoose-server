@@ -9,7 +9,7 @@ import { AppLogger } from '../../common/logger.service.js';
 import { SessionRepository } from './session.repository.js';
 import { RequestDevice } from '../../entity/requestUser.entity.js';
 import { isUUID } from 'class-validator';
-import type { SessionFiles, UploadItem } from '../../dto/session.dto.js';
+import type { SessionDto, SessionFiles, UploadItem } from '../../dto/session.dto.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { StorageService } from '../../shared/infra/cloudflare/storage.service.js';
 import { ConfigService } from '@nestjs/config';
@@ -25,7 +25,7 @@ export class SessionService {
   ) {}
 
   async createSession(
-    dto: any,
+    dto: SessionDto,
     id: string,
     device: RequestDevice,
     idempotencyKey: string,
@@ -79,9 +79,10 @@ export class SessionService {
       return await this.sessionRepository.createSession(
         tenantId,
         boothId,
-        dto,
+        dto.consentPublish,
         idempotencyKey,
         sessionData,
+        dto.frameId
       );
     } catch (e: any) {
       if ((e.cause ?? e).code === '23505') {
@@ -203,5 +204,21 @@ export class SessionService {
       'image/gif': 'gif',
     };
     return map[file.mimetype];
+  }
+
+  async updateHearbeat(id: string, device: RequestDevice) {
+    const { tenantId, boothId } = device;
+    const dataSession = await this.sessionRepository.getSessionById(
+      id,
+      tenantId,
+      boothId,
+    );
+
+    if (!dataSession) throw new NotFoundException('Session not found');
+    if (dataSession.status === 'FINISHED')
+      throw new ConflictException('Session already finished');
+
+    // const updateStatus = await this.sessionRepository.
+    return id;
   }
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "booths" ALTER COLUMN "serial_number" SET DATA TYPE varchar(75) USING "serial_number"::varchar(75);

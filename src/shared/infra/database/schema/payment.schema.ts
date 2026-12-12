@@ -11,7 +11,6 @@ import {
 } from 'drizzle-orm/pg-core';
 import { tenants } from './tenant.schema.js';
 import { vouchers } from './voucher.schema.js';
-import { frames } from './frame.schema.js';
 import { booths } from './booth.schema.js';
 import { products } from './product.schema.js';
 
@@ -35,9 +34,6 @@ export const payments = pgTable('payment', {
   productId: uuid('product_id')
     .notNull()
     .references(() => products.id, { onDelete: 'restrict' }),
-  frameId: uuid('frame_id')
-    .notNull()
-    .references(() => frames.id, { onDelete: 'restrict' }),
   midtransOrderId: varchar('midtrans_order_id', { length: 50 })
     .notNull()
     .unique(),

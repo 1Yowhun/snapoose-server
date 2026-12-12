@@ -45,7 +45,6 @@ export class PaymentController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @CurrentUser() device: RequestDevice,
   ) {
-    console.log(device);
     return await this.paymentService.getStatusMidtrans(
       id,
       device

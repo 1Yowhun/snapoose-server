@@ -1,0 +1,1 @@
+ALTER TABLE "vouchers" ADD COLUMN "voucher_children" jsonb;

@@ -3,6 +3,7 @@ import {
   check,
   decimal,
   integer,
+  jsonb,
   pgEnum,
   pgSequence,
   pgTable,
@@ -25,8 +26,16 @@ export const voucherCodeSeq = pgSequence('voucher_code_seq', {
 
 export const voucherTypeEnum = pgEnum('voucher_type', [
   'EVENT',
-  'COMPENSATION',
+  'SYSTEM_ERROR',
+  'MIDTRANS_ERROR',
 ]);
+
+export const voucherModeEnum = pgEnum('voucher_mode', ['BULK', 'SINGLE']);
+
+export type VoucherChildrenPoint = {
+  voucherCode: string;
+  quota: number;
+};
 
 export const vouchers = pgTable(
   'vouchers',
@@ -37,10 +46,16 @@ export const vouchers = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: 'cascade' }),
 
+    /**
+     * TODO: relasi voucher ke transaki. one to many dimana ketika sesi pertama gagal maka akan dibuat satus
+     * intuerpted, (gak ada ubah data di transaksi pertama),jadi akan ada semacam generate voucher.
+     * LATER
+     */
     code: varchar('code', { length: 100 })
       .notNull()
       .default(sql`'VCH-' || nextval('voucher_code_seq')`),
     voucherCode: varchar('voucher_code', { length: 50 }).notNull(),
+    mode: voucherModeEnum(),
     discountPercent: decimal('discount_percent', {
       precision: 5,
       scale: 2,
@@ -48,8 +63,13 @@ export const vouchers = pgTable(
     }).notNull(),
     quota: integer('quota'),
     usedCount: integer('used_count').default(0).notNull(),
-    isActive: boolean('is_active').notNull().default(false),
+    isActive: boolean('is_active').notNull().default(true),
     voucherType: voucherTypeEnum(),
+
+    // TODO: LATER bakal kepake ketika system and midtrans error.
+    imageJustification: text('image_justification'),
+
+    voucherChildren: jsonb('voucher_children').$type<VoucherChildrenPoint[]>(),
 
     validFrom: timestamp('valid_from', { precision: 0, withTimezone: true }),
     validUntil: timestamp('valid_until', { precision: 0, withTimezone: true }),

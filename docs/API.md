@@ -1,13 +1,13 @@
 # Snapoose Pro — API Documentation
 
-Dokumentasi REST API backend Snapoose Pro, ditulis berdasarkan controller, DTO, service, repository, dan schema saat ini. Diperbarui pada **6 Desember 2026**.
+Dokumentasi REST API backend Snapoose Pro, ditulis berdasarkan controller, DTO, service, repository, dan schema saat ini. Diperbarui pada **12 Desember 2026**.
 
 Dokumentasi dipecah sesuai aplikasi yang memanggilnya:
 
 | File                                      | Untuk                               | Isi                                                                       |
 | ----------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------- |
 | [API-dashboard.md](API-dashboard.md)      | Web dashboard admin (Next.js)       | Auth, tenant, location, booth, frame, product, voucher                    |
-| [API-desktop.md](API-desktop.md)          | Aplikasi desktop booth (Electron)   | Instalasi, device token, sync frame, payment, session, heartbeat          |
+| [API-desktop.md](API-desktop.md)          | Aplikasi desktop booth (Electron)   | Instalasi, device token, sync frame, cek voucher, payment, session, heartbeat |
 | [API-public.md](API-public.md)            | Halaman download pelanggan (Svelte) | Galeri dan unduhan media lewat token QR                                   |
 
 File ini hanya berisi aturan yang berlaku untuk semua aplikasi.
@@ -31,7 +31,7 @@ Path pada dokumentasi ditulis relatif terhadap base URL. Contoh: `GET /frame` be
 | -------------- | ------------------------------------------------------------------- | ------------------------------------- |
 | Public         | Tidak ada                                                           | Register/login, tenant, halaman download, webhook Midtrans |
 | User token     | `Authorization: Bearer <encryptedToken>` hasil `POST /auth/login`   | Dashboard, dan `POST /desk/install`   |
-| Device token   | `Authorization: Bearer <device token>` + `X-DEVICE-ID`              | Desktop (endpoint `@DeviceOnly()`)    |
+| Device token   | `Authorization: Bearer <device token>` + `X-DEVICE-ID` (wajib, diperiksa guard) | Desktop (endpoint `@DeviceOnly()`)    |
 
 - User token berlaku 2 jam. Device token tidak expired; dicabut lewat booth (lihat [API-desktop.md](API-desktop.md#device-token)).
 - Device token ditolak `403 Device token is not allowed for this endpoint` di endpoint user. User token ditolak `403 This endpoint requires a device token` di endpoint desktop.
@@ -62,7 +62,7 @@ Validasi global memakai `whitelist: true`, `forbidNonWhitelisted: true`, dan `tr
 - Tidak ada field `success`.
 - `data` dihilangkan jika controller mengembalikan `undefined`, dan bernilai `null` jika controller mengembalikan `null`.
 - Endpoint tanpa `@ResponseMessage` memakai message default `Request completed successfully`.
-- Pengecualian: unduhan media (`302` redirect) tidak dibungkus format ini.
+- Pengecualian: unduhan media (`302` redirect) dan file yang dikirim sebagai `StreamableFile` (misalnya CSV dari `POST /voucher` mode `BULK`) tidak dibungkus format ini.
 
 ## 5. Format respons error
 
@@ -94,6 +94,7 @@ Error internal: `{ "statusCode": 500, "message": "Internal server error" }`. Di 
 | ------ | ------------------------------------------------- | ----------------- | --------- | ------- |
 | GET    | `/test`                                           | Public            | Semua     | Dashboard |
 | GET    | `/private`                                        | User token        | Dashboard | Dashboard |
+| GET    | `/private/desk`                                   | Device token      | Desktop   | Desktop |
 | POST   | `/auth/register`                                  | Public            | Dashboard | Dashboard |
 | POST   | `/auth/login`                                     | Public            | Dashboard, desktop (operator) | Dashboard |
 | POST   | `/tenant`                                         | Public            | Dashboard / provisioning | Dashboard |
@@ -113,11 +114,12 @@ Error internal: `{ "statusCode": 500, "message": "Internal server error" }`. Di 
 | POST   | `/product`                                        | User token        | Dashboard | Dashboard |
 | GET    | `/product`                                        | User token        | Dashboard | Dashboard |
 | PATCH  | `/product/:id`                                    | User token        | Dashboard | Dashboard |
-| POST   | `/voucher`                                        | User token        | Dashboard | Dashboard |
+| POST   | `/voucher`                                        | User token        | Dashboard | Dashboard (`BULK` membalas file CSV) |
 | GET    | `/voucher`                                        | User token        | Dashboard | Dashboard |
 | PATCH  | `/voucher/:id/status`                             | User token        | Dashboard | Dashboard |
 | POST   | `/desk/install`                                   | User token + `X-DEVICE-ID` | Desktop | Desktop |
 | GET    | `/desk/sync`                                      | Device token      | Desktop   | Desktop |
+| POST   | `/voucher/validate`                               | Device token      | Desktop   | Desktop |
 | POST   | `/payment`                                        | Device token      | Desktop   | Desktop |
 | GET    | `/payment/:id/status`                             | Device token      | Desktop   | Desktop |
 | POST   | `/payment/webhook`                                | Public (Midtrans) | Midtrans  | Desktop |
@@ -127,6 +129,6 @@ Error internal: `{ "statusCode": 500, "message": "Internal server error" }`. Di 
 | GET    | `/public/sessions/:token`                         | Public (token)    | Download page | Public |
 | GET    | `/public/sessions/:token/media/:mediaId/download` | Public (token)    | Download page | Public |
 
-Relasi katalog: product ↔ booth (`product_booths`) dan frame ↔ product (`product_frames`), keduanya many-to-many. Frame tampil di booth lewat product; tabel `frame_booths` sudah dihapus.
+Relasi katalog: product ↔ booth (`product_booths`) dan frame ↔ product (`product_frames`), keduanya many-to-many. Frame tampil di booth lewat product; tabel `frame_booths` sudah dihapus. Payment tidak lagi menyimpan `frame_id`; frame dipilih untuk session (sedang dikerjakan).
 
 Belum tersedia: `GET /frame/:id`, `PUT /voucher/:id`, refresh token, logout, hapus resource, GET tenant, pembatalan payment, penutupan session `STARTED` yang tertinggal, `GET /session/active`, dan pembuatan ulang QR download.

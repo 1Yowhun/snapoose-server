@@ -9,8 +9,11 @@ import { VoucherRepository } from './voucher.repository.js';
 import {
   CreateVoucherDto,
   VoucherFilterDto,
+  validateVouhcerDto,
 } from '../../../dto/voucher.dto.js';
-import { TenantRepository } from '../../tenant/tenant.repository.js';
+import { RequestDevice } from '../../../entity/requestUser.entity.js';
+import { randomBytes, randomInt } from 'crypto';
+import { VoucherChildrenPoint } from '../../../shared/infra/database/schema/voucher.schema.js';
 
 @Injectable()
 export class VoucherService {
@@ -20,21 +23,34 @@ export class VoucherService {
   ) {}
 
   async postVoucher(tenantId: string, data: CreateVoucherDto, userId: string) {
-    const { boothIds, ...voucherDetails } = data;
+    const { boothIds, mode, ...voucherDetails } = data;
+    const voucherChildren: VoucherChildrenPoint[] | null =
+      mode === 'BULK'
+        ? this.generateRandomCode(
+            6,
+            voucherDetails.quota,
+            voucherDetails.voucherCode,
+          ).map((code) => ({
+            voucherCode: String(code),
+            quota: 1,
+          }))
+        : null;
     const newVoucherData = {
       ...voucherDetails,
+      mode,
       tenantId: tenantId,
       validFrom: new Date(data.validFrom),
       validUntil: new Date(data.validUntil),
       createdBy: userId,
       updatedBy: userId,
+      voucherChildren,
     };
     const voucher = await this.voucherRepository.createVoucher(
       { ...newVoucherData },
       boothIds,
     );
     this.logger.log(
-      `Voucher created: voucherId=${voucher.id} tenantId=${tenantId} userId=${userId}`,
+      `Voucher created:  tenantId=${tenantId} userId=${userId}`,
       VoucherService.name,
     );
     return voucher;
@@ -79,5 +95,46 @@ export class VoucherService {
       VoucherService.name,
     );
     return voucherUpdate;
+  }
+
+  async voucherValidation(data: RequestDevice, dto: validateVouhcerDto) {
+    const { tenantId, boothId } = data;
+    const { voucherCode } = dto;
+    const voucher = await this.voucherRepository.getVoucherByCode(
+      tenantId,
+      voucherCode,
+      boothId,
+    );
+
+    if (!voucher)
+      throw new NotFoundException(
+        'Voucher is not available, expired, or out of quota',
+      );
+
+    return voucher;
+  }
+
+  private generateRandomCode(length: number, quota: number, prefix: string) {
+    const charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    const charsetLen = charset.length;
+
+    const maxCombinations = Math.pow(charsetLen, length);
+    if (quota > maxCombinations) {
+      throw new Error(
+        `Maksimal kombinasi untuk panjang ${length} adalah ${maxCombinations}`,
+      );
+    }
+
+    const codes = new Set();
+    while (codes.size < quota) {
+      const bytes = randomBytes(length);
+      let code = prefix;
+      for (let i = 0; i < length; i++) {
+        code += charset[bytes[i] & 31];
+      }
+      codes.add(code);
+    }
+
+    return Array.from(codes);
   }
 }

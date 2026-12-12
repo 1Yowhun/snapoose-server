@@ -16,6 +16,8 @@ import {
   ArrayUnique,
   IsUUID,
   Equals,
+  Length,
+  Matches,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import {
@@ -25,11 +27,32 @@ import {
 } from '../common/validation/transforms.js';
 import { IsDateOnOrAfter } from '../common/validation/isDateOnOrAfter.decorator.js';
 
+export enum VoucherType {
+  EVENT = 'EVENT',
+  SYSTEM_ERROR = 'SYSTEM_ERROR',
+  MIDTRANS_ERROR = 'MIDTRANS_ERROR',
+}
+
+export enum VoucherGenerationMode {
+  SINGLE = 'SINGLE',
+  BULK = 'BULK',
+}
+
 export class CreateVoucherDto {
+  @IsEnum(VoucherGenerationMode, {
+    message: `Invalid mode. Allowed values: ${Object.values(VoucherGenerationMode).join(', ')}`,
+  })
+  mode: VoucherGenerationMode;
+
+
   @Transform(trimString)
   @IsString({ message: 'Voucher code must be a string' })
   @IsNotEmpty({ message: 'Voucher code is required' })
   @MaxLength(50, { message: 'Voucher code must not exceed 50 characters' })
+  @ValidateIf((obj) => obj.mode === VoucherGenerationMode.BULK)
+  @Matches(/^[A-Za-z]+$/, {
+    message: 'Voucher prefix for bulk mode must contain only alphabetic characters',
+  })
   voucherCode: string;
 
   @IsNumber(
@@ -57,10 +80,10 @@ export class CreateVoucherDto {
   boothIds: string[];
 
   @IsString()
-  @Equals('EVENT', {
-    message: 'Invalid voucher type',
+  @IsEnum(VoucherType, {
+    message: `Invalid voucher type. Allowed values: ${Object.values(VoucherType).join(', ')}`,
   })
-  voucherType: 'EVENT';
+  voucherType: VoucherType;
 
   @IsDateString(
     { strict: true, strictSeparator: true },
@@ -184,4 +207,19 @@ export class VoucherFilterDto {
   @Min(1, { message: 'Limit must be greater than or equal to 1' })
   @Max(100, { message: 'Limit must not exceed 100' })
   limit? = 20;
+}
+
+export class validateVouhcerDto {
+  @IsString({ message: 'Voucher code must be a string' })
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
+  @Length(3, 50, {
+    message: 'Voucher code must be between 3 and 50 characters',
+  })
+  @Matches(/^[A-Z0-9_-]+$/, {
+    message:
+      'Voucher code can only contain uppercase letters, numbers, underscores, and hyphens',
+  })
+  voucherCode: string;
 }

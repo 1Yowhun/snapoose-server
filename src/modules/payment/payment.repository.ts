@@ -6,27 +6,22 @@ import {
   Payment,
   payments,
 } from '../../shared/infra/database/schema/payment.schema.js';
-import { and, eq, gte, isNull, lt, lte, or, sql } from 'drizzle-orm';
-import { AnyPgColumn } from 'drizzle-orm/pg-core';
+import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import {
   productBooths,
   products,
 } from '../../shared/infra/database/schema/product.schema.js';
 import {
-  productFrames,
-  frames,
-} from '../../shared/infra/database/schema/frame.schema.js';
-import {
   voucherBooths,
   vouchers,
 } from '../../shared/infra/database/schema/voucher.schema.js';
+import { withinPeriod } from '../../common/utils/withInPeriod.js';
 
 const paymentResponse = {
   id: payments.id,
   tenantId: payments.tenantId,
   midtransOrderId: payments.midtransOrderId,
   productId: payments.productId,
-  frameId: payments.frameId,
   voucherId: payments.voucherId,
   voucherCode: payments.voucherCode,
   subtotal: payments.subtotal,
@@ -41,7 +36,6 @@ export type PaymentResponse = Pick<
   Payment,
   | 'id'
   | 'midtransOrderId'
-  | 'frameId'
   | 'voucherCode'
   | 'subtotal'
   | 'discountAmount'
@@ -52,13 +46,6 @@ export type PaymentResponse = Pick<
 > & {
   productId: Payment['productId'];
 };
-
-// Catalogue dianggap tersedia jika sekarang berada di dalam periode berlakunya
-const withinPeriod = (validFrom: AnyPgColumn, validUntil: AnyPgColumn) =>
-  and(
-    or(isNull(validFrom), lte(validFrom, sql`now()`)),
-    or(isNull(validUntil), gte(validUntil, sql`now()`)),
-  );
 
 export class PaymentRepository {
   constructor(@Inject(DRIZZLE) private readonly db: NodePgDatabase) {}
@@ -106,41 +93,14 @@ export class PaymentRepository {
     return data ?? null;
   }
 
-  async findFrame(tenantId: string, productId: string, frameId: string) {
-    const [data] = await this.db
-      .select({
-        id: frames.id,
-        name: frames.name,
-        url: frames.overlayUrl,
-        slots: frames.slots,
-      })
-      .from(frames)
-      .innerJoin(
-        productFrames,
-        and(
-          eq(productFrames.frameId, frames.id),
-          eq(productFrames.productId, productId),
-        ),
-      )
-      .where(
-        and(
-          eq(frames.id, frameId),
-          eq(frames.tenantId, tenantId),
-          eq(frames.isActive, true),
-          //   withinPeriod(frames.validFrom, frames.validUntil),
-        ),
-      )
-      .limit(1);
-
-    return data ?? null;
-  }
-
   async findVoucher(tenantId: string, boothId: string, voucherCode: string) {
+    const normalizedCode = voucherCode.trim().toUpperCase();
+
     const [data] = await this.db
       .select({
         id: vouchers.id,
-        voucherCode: vouchers.voucherCode,
         discountPercent: vouchers.discountPercent,
+        mode: vouchers.mode,
       })
       .from(vouchers)
       .innerJoin(
@@ -152,16 +112,38 @@ export class PaymentRepository {
       )
       .where(
         and(
-          eq(vouchers.voucherCode, voucherCode),
           eq(vouchers.tenantId, tenantId),
           eq(vouchers.isActive, true),
           withinPeriod(vouchers.validFrom, vouchers.validUntil),
-          or(isNull(vouchers.quota), lt(vouchers.usedCount, vouchers.quota)),
+          or(
+            and(
+              eq(vouchers.mode, 'SINGLE'),
+              eq(vouchers.voucherCode, normalizedCode),
+              or(
+                isNull(vouchers.quota),
+                lt(vouchers.usedCount, vouchers.quota),
+              ),
+            ),
+            and(
+              eq(vouchers.mode, 'BULK'),
+              sql`EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(${vouchers.voucherChildren}) AS elem
+                WHERE elem->>'voucherCode' = ${normalizedCode}
+                  AND (elem->>'quota')::int > 0
+              )`,
+            ),
+          ),
         ),
       )
       .limit(1);
 
-    return data ?? null;
+    if (!data) return null;
+
+    return {
+      ...data,
+      voucherCode: normalizedCode,
+    };
   }
 
   async createPending(
@@ -174,29 +156,75 @@ export class PaymentRepository {
       | 'settlementAt'
     >,
     subtotal: number,
+    mode?: string | null,
   ) {
     return this.db.transaction(async (tx) => {
       let discount = 0;
+
       if (data.voucherId) {
-        const [reserved] = await tx
-          .update(vouchers)
-          .set({ usedCount: sql`${vouchers.usedCount} + 1` })
-          .where(
-            and(
-              eq(vouchers.id, data.voucherId),
-              eq(vouchers.tenantId, data.tenantId),
-              eq(vouchers.isActive, true),
-              withinPeriod(vouchers.validFrom, vouchers.validUntil),
-              or(
-                isNull(vouchers.quota),
-                lt(vouchers.usedCount, vouchers.quota),
+        let reserved: { discountPercent: number } | undefined;
+
+        if (mode === 'BULK' && data.voucherCode) {
+          [reserved] = await tx
+            .update(vouchers)
+            .set({
+              usedCount: sql`${vouchers.usedCount} + 1`,
+              voucherChildren: sql`(
+                SELECT jsonb_agg(
+                  CASE
+                    WHEN elem->>'voucherCode' = ${data.voucherCode}
+                      AND (elem->>'quota')::int > 0
+                    THEN jsonb_set(
+                      elem,
+                      '{quota}',
+                      to_jsonb((elem->>'quota')::int - 1)
+                    )
+                    ELSE elem
+                  END
+                )
+                FROM jsonb_array_elements(${vouchers.voucherChildren}) AS elem
+              )`,
+            })
+            .where(
+              and(
+                eq(vouchers.mode, 'BULK'),
+                eq(vouchers.id, data.voucherId),
+                eq(vouchers.tenantId, data.tenantId),
+                eq(vouchers.isActive, true),
+                withinPeriod(vouchers.validFrom, vouchers.validUntil),
+                sql`EXISTS (
+                  SELECT 1
+                  FROM jsonb_array_elements(${vouchers.voucherChildren}) AS elem
+                  WHERE elem->>'voucherCode' = ${data.voucherCode}
+                    AND (elem->>'quota')::int > 0
+                )`,
               ),
-            ),
-          )
-          .returning({ discountPercent: vouchers.discountPercent });
+            )
+            .returning({ discountPercent: vouchers.discountPercent });
+        } else {
+          [reserved] = await tx
+            .update(vouchers)
+            .set({ usedCount: sql`${vouchers.usedCount} + 1` })
+            .where(
+              and(
+                eq(vouchers.mode, 'SINGLE'),
+                eq(vouchers.id, data.voucherId),
+                eq(vouchers.tenantId, data.tenantId),
+                eq(vouchers.isActive, true),
+                withinPeriod(vouchers.validFrom, vouchers.validUntil),
+                or(
+                  isNull(vouchers.quota),
+                  lt(vouchers.usedCount, vouchers.quota),
+                ),
+              ),
+            )
+            .returning({ discountPercent: vouchers.discountPercent });
+        }
+
         if (!reserved) return null;
         discount = Math.floor((subtotal * reserved.discountPercent) / 100);
       }
+
       const total = subtotal - discount;
 
       const [payment] = await tx
@@ -211,6 +239,7 @@ export class PaymentRepository {
           settlementAt: total === 0 ? new Date() : null,
         })
         .returning(paymentResponse);
+
       return payment;
     });
   }

@@ -5,21 +5,24 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AppLogger } from './common/logger.service.js';
 import { AppRepository } from './app.repository.js';
 import { RequestDevice, RequestUser } from './entity/requestUser.entity.js';
 import { CreateInstallDto } from './dto/install.dto.js';
-import { encryptAccessToken } from './common/utils/encrypt.js';
+import { encryptAccessToken, hashValue } from './common/utils/encrypt.js';
 
 @Injectable()
 export class AppService {
+  private readonly secretHash: string;
   constructor(
     private readonly logger: AppLogger,
     private readonly appRepository: AppRepository,
     private readonly jwt: JwtService,
     private readonly configService: ConfigService,
-  ) {}
+  ) {
+    this.secretHash = this.configService.getOrThrow<string>('SECRET_HASH');
+  }
 
   async installationDevice(
     user: RequestUser,
@@ -43,11 +46,14 @@ export class AppService {
         'Booth was not founded, inactive, or outside the selected locations',
       );
 
-    // jti baru menggantikan token lama device/booth ini
-    const tokenId = randomUUID();
+    const tokenId = hashValue(
+      randomBytes(32).toString('base64url'),
+      this.secretHash,
+    );
+    const hashDeviceId = hashValue(deviceId, this.secretHash);
     await this.appRepository.bindDevice(
       user.tenantId,
-      deviceId,
+      hashDeviceId,
       dto.boothId,
       tokenId,
       user.sub,
@@ -58,11 +64,10 @@ export class AppService {
       dto.boothId,
     );
 
-    // Tanpa expiresIn: device token tidak expired, validitas dicek di AuthGuard
     const deviceToken = await this.jwt.signAsync(
       {
         type: 'device',
-        sub: deviceId,
+        sub: hashDeviceId,
         tenantId: user.tenantId,
         boothId: dto.boothId,
         userId: user.sub,
@@ -81,14 +86,7 @@ export class AppService {
     return { ...catalog, encryptedTokenDevice };
   }
 
-  async syncFrameData(user: RequestDevice, serialNumber: string) {
-    const deviceId = serialNumber?.trim();
-    if (!deviceId) throw new BadRequestException('X-DEVICE-ID is required');
-    if (deviceId.length > 50)
-      throw new BadRequestException(
-        'X-DEVICE-ID must not exceed 50 characters',
-      );
-
+  async syncFrameData(user: RequestDevice) {
     const booth = await this.appRepository.findInstallableBooths(
       user.tenantId,
       user.boothId,
@@ -106,14 +104,14 @@ export class AppService {
 
     if (frames === null) {
       this.logger.debug(
-        `Frame sync skipped (no changes): deviceId=${deviceId} tenantId=${user.tenantId} boothId=${user.boothId}`,
+        `Frame sync skipped (no changes): tenantId=${user.tenantId} boothId=${user.boothId}`,
         AppService.name,
       );
       return null;
     }
 
     this.logger.log(
-      `Frame synced: deviceId=${deviceId} tenantId=${user.tenantId} boothId=${user.boothId} frames=${frames.length}`,
+      `Frame synced: tenantId=${user.tenantId} boothId=${user.boothId} frames=${frames.length}`,
       AppService.name,
     );
     return frames;

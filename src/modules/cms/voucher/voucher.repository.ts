@@ -23,18 +23,29 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   or,
   sql,
 } from 'drizzle-orm';
 import { catalogues } from '../../../shared/infra/database/schema/catalogue.schema.js';
 import { booths } from '../../../shared/infra/database/schema/booth.schema.js';
+import { withinPeriod } from '../../../common/utils/withInPeriod.js';
+import { setWibTime } from '../../../common/utils/wibDate.js';
+import { convertCSV } from '../../../common/utils/csv.js';
 
 export class VoucherRepository {
   constructor(@Inject(DRIZZLE) private readonly db: NodePgDatabase) {}
 
   async createVoucher(data: NewVoucher, boothIds: string[]) {
     const uniqueBoothIds = [...new Set(boothIds)];
+
+    const payload: NewVoucher = {
+      ...data,
+      validUntil: data.validUntil
+        ? setWibTime(data.validUntil)
+        : data.validUntil,
+    };
 
     try {
       return await this.db.transaction(async (tx) => {
@@ -53,7 +64,10 @@ export class VoucherRepository {
           }
         }
 
-        const [newVoucher] = await tx.insert(vouchers).values(data).returning();
+        const [newVoucher] = await tx
+          .insert(vouchers)
+          .values(payload)
+          .returning();
 
         if (uniqueBoothIds.length > 0) {
           await tx.insert(voucherBooths).values(
@@ -63,15 +77,15 @@ export class VoucherRepository {
             })),
           );
         }
-        await tx
-          .insert(catalogues)
-          .values({ tenantId: data.tenantId, voucherSync: sql`now()` })
-          .onConflictDoUpdate({
-            target: catalogues.tenantId,
-            set: { voucherSync: sql`now()` },
-          });
 
-        return newVoucher;
+        const csvBuffer = payload.voucherChildren?.length
+          ? convertCSV(payload.voucherChildren)
+          : null;
+
+        return {
+          newVoucher,
+          csvBuffer,
+        };
       });
     } catch (e: any) {
       if (e instanceof HttpException) throw e;
@@ -165,6 +179,35 @@ export class VoucherRepository {
       .select()
       .from(vouchers)
       .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, id)))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async getVoucherByCode(tenantId: string, code: string, boothId: string) {
+    const [row] = await this.db
+      .select({
+        voucherCode: vouchers.voucherCode,
+        discountPercent: vouchers.discountPercent,
+        usedCount: vouchers.usedCount,
+        quota: vouchers.quota,
+      })
+      .from(vouchers)
+      .innerJoin(
+        voucherBooths,
+        and(
+          eq(voucherBooths.voucherId, vouchers.id),
+          eq(voucherBooths.boothId, boothId),
+        ),
+      )
+      .where(
+        and(
+          eq(vouchers.tenantId, tenantId),
+          eq(vouchers.voucherCode, code),
+          eq(vouchers.isActive, true),
+          withinPeriod(vouchers.validFrom, vouchers.validUntil),
+          or(isNull(vouchers.quota), lt(vouchers.usedCount, vouchers.quota)),
+        ),
+      )
       .limit(1);
     return row ?? null;
   }

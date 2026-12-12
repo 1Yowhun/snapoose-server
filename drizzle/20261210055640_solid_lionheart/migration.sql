@@ -1,0 +1,1 @@
+ALTER TABLE "booths" ALTER COLUMN "device_token_id" SET DATA TYPE varchar(50) USING "device_token_id"::varchar(50);

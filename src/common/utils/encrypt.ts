@@ -1,4 +1,4 @@
-import crypto from 'crypto';
+import crypto, { createHmac } from 'crypto';
 import { InternalServerErrorException } from '@nestjs/common';
 
 export function encryptAccessToken(
@@ -32,4 +32,8 @@ export function encryptAccessToken(
       'Unable to create an authentication token',
     );
   }
+}
+
+export function hashValue(data: string, secret: string): string {
+  return createHmac('sha256', secret).update(data).digest('hex');
 }

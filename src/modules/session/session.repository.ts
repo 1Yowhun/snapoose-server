@@ -14,7 +14,13 @@ import { medias } from '../../shared/infra/database/schema/media.schema.js';
 
 export type CreateSessionInput = Omit<
   NewSession,
-  'id' | 'tenantId' | 'boothId' | 'consentPublish' | 'expiresAt' | 'createdAt'
+  | 'id'
+  | 'tenantId'
+  | 'boothId'
+  | 'consentPublish'
+  | 'expiresAt'
+  | 'createdAt'
+  | 'frameId'
 >;
 export class SessionRepository {
   constructor(@Inject(DRIZZLE) private readonly db: NodePgDatabase) {}
@@ -58,9 +64,8 @@ export class SessionRepository {
   async getPayment(id: string, boothId: string, tenantId: string) {
     const [data] = await this.db
       .select({
-        frameId: payments.frameId,
         productId: payments.productId,
-        voucherId: payments.voucherId,
+        voucherCode: payments.voucherCode,
         paymentId: payments.id,
         productNameSnapshot: products.name,
         productPriceSnapshot: payments.totalAmount,
@@ -73,7 +78,6 @@ export class SessionRepository {
       })
       .from(payments)
       .innerJoin(products, eq(products.id, payments.productId))
-      .innerJoin(frames, eq(frames.id, payments.frameId))
       .where(
         and(
           eq(payments.id, id),
@@ -91,6 +95,7 @@ export class SessionRepository {
     consentPublish: boolean,
     key: string,
     data: CreateSessionInput,
+    frameId: string,
   ) {
     const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
     const expiresAt = consentPublish
@@ -100,6 +105,7 @@ export class SessionRepository {
       .insert(sessions)
       .values({
         ...data,
+        frameId,
         idempotencyKey: key,
         tenantId,
         boothId,
