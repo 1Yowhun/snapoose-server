@@ -40,7 +40,7 @@ export class SessionController {
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     return await this.sessionService.createSession(
-      dto.consentPublish,
+      dto,
       id,
       device,
       idempotencyKey,
@@ -57,12 +57,21 @@ export class SessionController {
   )
   @Header('content-type', 'application/json')
   async UpdateSession(
-    @Headers('idempotency-key') idempotencyKey: string,
-    @Body() dto: any,
     @CurrentUser() device: RequestDevice,
     @UploadedFiles(new SessionFilesPipe()) files: SessionFiles,
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     return await this.sessionService.updateSession(id, device, files);
+  }
+
+  @DeviceOnly()
+  @Post(':id/hearbeat')
+  @Header('content-type', 'application/json')
+  async UpdateHearbeat(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: SessionDto,
+    @CurrentUser() device: RequestDevice,
+  ) {
+    return await this.sessionService.updateHearbeat(id, device);
   }
 }

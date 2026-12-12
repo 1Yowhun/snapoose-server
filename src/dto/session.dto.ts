@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsBoolean } from 'class-validator';
+import { IsBoolean, IsNotEmpty, IsUUID } from 'class-validator';
 
 export class SessionDto {
   @Transform(({ value }) =>
@@ -7,6 +7,14 @@ export class SessionDto {
   )
   @IsBoolean({ message: 'Consentpublish must be a boolean (true or false)' })
   consentPublish: boolean;
+
+  @IsUUID('4', { message: 'Frame ID must be a valid UUID v4' })
+  @IsNotEmpty({ message: 'Frame ID is required' })
+  frameId: string;
+
+  @IsUUID('4', { message: 'Payment ID must be a valid UUID v4' })
+  @IsNotEmpty({ message: 'Payment ID is required' })
+  paymentId: string;
 }
 
 export const SESSION_FILE_FIELDS = [
