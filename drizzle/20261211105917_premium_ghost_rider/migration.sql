@@ -1,0 +1,1 @@
+ALTER TABLE "payment" ALTER COLUMN "frame_id" DROP NOT NULL;

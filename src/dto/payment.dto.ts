@@ -6,10 +6,6 @@ export class PaymentDto {
   @IsNotEmpty({ message: 'Product ID is required' })
   productId: string;
 
-  @IsUUID('4', { message: 'Frame ID must be a valid UUID v4' })
-  @IsNotEmpty({ message: 'Frame ID is required' })
-  frameId: string;
-
   @IsOptional()
   @IsString({ message: 'Voucher code must be a string' })
   @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
