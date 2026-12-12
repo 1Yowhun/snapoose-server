@@ -1,0 +1,1 @@
+ALTER TABLE "frames" ADD COLUMN "capture_count" integer DEFAULT 1 NOT NULL;

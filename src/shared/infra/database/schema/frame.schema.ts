@@ -44,6 +44,7 @@ export const frames = pgTable('frames', {
   isActive: boolean('is_active').notNull().default(true),
   overlayUrl: text('overlay_url').notNull(),
   slots: jsonb('slots').$type<SlotPoint[]>().notNull().default([]),
+  captureCount: integer('capture_count').notNull().default(1),
   validFrom: timestamp('valid_from', { precision: 0, withTimezone: true }),
   validUntil: timestamp('valid_untill', {
     precision: 0,
