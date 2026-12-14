@@ -86,7 +86,7 @@ export class BoothRepository {
               or(
                 eq(payments.paymentStatus, 'PENDING'),
                 and(eq(payments.paymentStatus, 'PAID'), isNull(sessions.id)),
-                eq(sessions.status, 'STARTED'),
+                eq(sessions.status, 'IN_PROGRESS'),
               ),
             ),
           )

@@ -284,7 +284,17 @@ export class PaymentRepository {
       if (data.voucherId) {
         await tx
           .update(vouchers)
-          .set({ usedCount: sql`GREATEST(${vouchers.usedCount} - 1, 0)` })
+          .set({
+            usedCount: sql`GREATEST(${vouchers.usedCount} - 1, 0)`,
+            voucherChildren: sql`CASE WHEN ${vouchers.mode} = 'BULK' THEN (
+              SELECT jsonb_agg(
+                CASE WHEN t.elem->>'voucherCode' = ${data.voucherCode}
+                  THEN jsonb_set(t.elem, '{quota}', to_jsonb((t.elem->>'quota')::int + 1))
+                  ELSE t.elem END
+                ORDER BY t.ord)
+              FROM jsonb_array_elements(${vouchers.voucherChildren}) WITH ORDINALITY AS t(elem, ord)
+            ) ELSE ${vouchers.voucherChildren} END`,
+          })
           .where(
             and(
               eq(vouchers.id, data.voucherId),

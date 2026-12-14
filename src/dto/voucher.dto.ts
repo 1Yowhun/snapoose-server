@@ -44,14 +44,13 @@ export class CreateVoucherDto {
   })
   mode: VoucherGenerationMode;
 
-
-  @Transform(trimString)
+  @Transform(({ value }) => typeof value === 'string' ? value.trim().toUpperCase() : value)
   @IsString({ message: 'Voucher code must be a string' })
   @IsNotEmpty({ message: 'Voucher code is required' })
   @MaxLength(50, { message: 'Voucher code must not exceed 50 characters' })
-  @ValidateIf((obj) => obj.mode === VoucherGenerationMode.BULK)
-  @Matches(/^[A-Za-z]+$/, {
-    message: 'Voucher prefix for bulk mode must contain only alphabetic characters',
+  @Matches(/^[A-Za-z0-9_-]+$/, {
+    message:
+      'Voucher code can only contain letters, numbers, underscores, and hyphens',
   })
   voucherCode: string;
 

@@ -42,6 +42,7 @@ export class CreateFrameDto {
   @IsNotEmpty({ message: 'Frame type is required' })
   frameType: string;
 
+  @Transform(toNumber)
   @IsInt({ message: 'Capture count must be an integer' })
   @Min(1, { message: 'Capture count must be at least 1' })
   captureCount: number;
