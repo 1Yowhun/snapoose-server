@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -24,6 +23,15 @@ export class VoucherService {
 
   async postVoucher(tenantId: string, data: CreateVoucherDto, userId: string) {
     const { boothIds, mode, ...voucherDetails } = data;
+    if (mode === 'BULK') {
+      if (!/^[A-Za-z]{1,44}$/.test(data.voucherCode))
+        throw new BadRequestException(
+          'Voucher prefix for bulk mode must be 1-44 alphabetic characters',
+        );
+      if (data.quota > 10000)
+        throw new BadRequestException('Bulk quota must not exceed 10000');
+    }
+
     const voucherChildren: VoucherChildrenPoint[] | null =
       mode === 'BULK'
         ? this.generateRandomCode(
@@ -102,8 +110,8 @@ export class VoucherService {
     const { voucherCode } = dto;
     const voucher = await this.voucherRepository.getVoucherByCode(
       tenantId,
-      voucherCode,
       boothId,
+      voucherCode,
     );
 
     if (!voucher)
@@ -130,7 +138,7 @@ export class VoucherService {
       const bytes = randomBytes(length);
       let code = prefix;
       for (let i = 0; i < length; i++) {
-        code += charset[bytes[i] & 31];
+        code += charset[randomInt(charsetLen)];
       }
       codes.add(code);
     }

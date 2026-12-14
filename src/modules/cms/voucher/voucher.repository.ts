@@ -35,7 +35,9 @@ import { setWibTime } from '../../../common/utils/wibDate.js';
 import { convertCSV } from '../../../common/utils/csv.js';
 
 export class VoucherRepository {
-  constructor(@Inject(DRIZZLE) private readonly db: NodePgDatabase) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: NodePgDatabase
+  ) {}
 
   async createVoucher(data: NewVoucher, boothIds: string[]) {
     const uniqueBoothIds = [...new Set(boothIds)];
@@ -183,13 +185,14 @@ export class VoucherRepository {
     return row ?? null;
   }
 
-  async getVoucherByCode(tenantId: string, code: string, boothId: string) {
-    const [row] = await this.db
+  async getVoucherByCode(tenantId: string, boothId: string, voucherCode: string) {
+    const normalizedCode = voucherCode.trim().toUpperCase();
+
+    const [data] = await this.db
       .select({
-        voucherCode: vouchers.voucherCode,
+        id: vouchers.id,
         discountPercent: vouchers.discountPercent,
-        usedCount: vouchers.usedCount,
-        quota: vouchers.quota,
+        mode: vouchers.mode,
       })
       .from(vouchers)
       .innerJoin(
@@ -202,14 +205,37 @@ export class VoucherRepository {
       .where(
         and(
           eq(vouchers.tenantId, tenantId),
-          eq(vouchers.voucherCode, code),
           eq(vouchers.isActive, true),
           withinPeriod(vouchers.validFrom, vouchers.validUntil),
-          or(isNull(vouchers.quota), lt(vouchers.usedCount, vouchers.quota)),
+          or(
+            and(
+              eq(vouchers.mode, 'SINGLE'),
+              eq(vouchers.voucherCode, normalizedCode),
+              or(
+                isNull(vouchers.quota),
+                lt(vouchers.usedCount, vouchers.quota),
+              ),
+            ),
+            and(
+              eq(vouchers.mode, 'BULK'),
+              sql`EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(${vouchers.voucherChildren}) AS elem
+                WHERE elem->>'voucherCode' = ${normalizedCode}
+                  AND (elem->>'quota')::int > 0
+              )`,
+            ),
+          ),
         ),
       )
       .limit(1);
-    return row ?? null;
+
+    if (!data) return null;
+
+    return {
+      ...data,
+      voucherCode: normalizedCode,
+    };
   }
 
   async updateActive(
