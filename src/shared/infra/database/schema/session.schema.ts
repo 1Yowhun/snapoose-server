@@ -5,6 +5,7 @@ import {
   index,
   jsonb,
   numeric,
+  pgEnum,
   pgSequence,
   pgTable,
   text,
@@ -23,6 +24,18 @@ export const SessionCodeSeq = pgSequence('session_code_seq', {
   startWith: 1,
   increment: 1,
 });
+
+export const sessionStatus = pgEnum('status', [
+  'IN_PROGRESS',
+  'COMPLETED',
+  'INTERRUPTED',
+]);
+
+export const sessionStage = pgEnum('stage', [
+  'TAKING_PHOTOS',
+  'EDITING',
+  'SCANNING',
+]);
 
 export const sessions = pgTable(
   'session',
@@ -58,7 +71,8 @@ export const sessions = pgTable(
       .notNull()
       .unique()
       .references(() => payments.id, { onDelete: 'restrict' }),
-    status: varchar('status', { length: 20 }).notNull().default('STARTED'),
+    status: sessionStatus().notNull().default('IN_PROGRESS'),
+    stage: sessionStage().notNull().default('TAKING_PHOTOS'),
     consentPublish: boolean('consent_publish'),
     productNameSnapshot: varchar('product_name_snapshot', { length: 50 }),
     productPriceSnapshot: numeric('product_price_snapshot', {
@@ -85,7 +99,10 @@ export const sessions = pgTable(
   },
   (t) => [
     // check hanya bisa status, started,capturing dan uploading, dst
-    check('session_status_valid', sql`${t.status} IN ('STARTED','FINISHED')`),
+    check(
+      'session_status_valid',
+      sql`${t.status} IN ('IN_PROGRESS','COMPLETED', 'INTERRUPTED')`,
+    ),
 
     // indexing query data berdasarakan filter booth dan order by createdat asc or desc
     index('session_booth_created_idx').on(t.boothId, t.createdAt),
@@ -93,7 +110,7 @@ export const sessions = pgTable(
     // bakal buat index expire_at ketika status completed dan ada time stamp berarti consentPublish false
     index('session_expires_idx')
       .on(t.expiresAt)
-      .where(sql`${t.status} = 'FINISHED' AND ${t.expiresAt} IS NOT NULL`),
+      .where(sql`${t.status} = 'COMPLETED' AND ${t.expiresAt} IS NOT NULL`),
   ],
 );
 

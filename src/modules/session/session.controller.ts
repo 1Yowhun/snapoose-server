@@ -18,7 +18,7 @@ import { RequestDevice } from '../../entity/requestUser.entity.js';
 import { CurrentUser } from '../../common/decorators/currentUser.decorator.js';
 import {
   SESSION_FILE_FIELDS,
-  type SessionDto,
+  SessionDto,
   type SessionFiles,
 } from '../../dto/session.dto.js';
 import { SessionFilesPipe } from '../../common/pipe/session-file.pipe.js';
