@@ -3,7 +3,10 @@ import { DRIZZLE } from '../../shared/infra/database/drizzle.factory.js';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { payments } from '../../shared/infra/database/schema/payment.schema.js';
 import { and, asc, eq, gt, isNull, or } from 'drizzle-orm';
-import { frames } from '../../shared/infra/database/schema/frame.schema.js';
+import {
+  frames,
+  productFrames,
+} from '../../shared/infra/database/schema/frame.schema.js';
 import { products } from '../../shared/infra/database/schema/product.schema.js';
 import { vouchers } from '../../shared/infra/database/schema/voucher.schema.js';
 import {
@@ -11,6 +14,7 @@ import {
   sessions,
 } from '../../shared/infra/database/schema/session.schema.js';
 import { medias } from '../../shared/infra/database/schema/media.schema.js';
+import { withinPeriod } from '../../common/utils/withInPeriod.js';
 
 export type CreateSessionInput = Omit<
   NewSession,
@@ -64,17 +68,14 @@ export class SessionRepository {
   async getPayment(id: string, boothId: string, tenantId: string) {
     const [data] = await this.db
       .select({
-        productId: payments.productId,
-        voucherCode: payments.voucherCode,
         paymentId: payments.id,
+        productId: payments.productId,
+        voucherId: payments.voucherId,
         productNameSnapshot: products.name,
         productPriceSnapshot: payments.totalAmount,
         productDiscountSnapshot: payments.discountAmount,
-        layoutMappingJson: frames.slots,
         status: payments.paymentStatus,
         midtransOrderId: payments.midtransOrderId,
-        frameCanvasWidth: frames.canvasWidth,
-        frameCanvasHeight: frames.canvasHeight,
       })
       .from(payments)
       .innerJoin(products, eq(products.id, payments.productId))
@@ -83,6 +84,33 @@ export class SessionRepository {
           eq(payments.id, id),
           eq(payments.boothId, boothId),
           eq(payments.tenantId, tenantId),
+        ),
+      )
+      .limit(1);
+    return data ?? null;
+  }
+
+  async getFrameForProduct(
+    frameId: string,
+    productId: string,
+    tenantId: string,
+  ) {
+    const [data] = await this.db
+      .select({ slots: frames.slots })
+      .from(frames)
+      .innerJoin(
+        productFrames,
+        and(
+          eq(productFrames.frameId, frames.id),
+          eq(productFrames.productId, productId),
+        ),
+      )
+      .where(
+        and(
+          eq(frames.id, frameId),
+          eq(frames.tenantId, tenantId),
+          eq(frames.isActive, true),
+          withinPeriod(frames.validFrom, frames.validUntil),
         ),
       )
       .limit(1);
@@ -152,7 +180,7 @@ export class SessionRepository {
       const [updated] = await tx
         .update(sessions)
         .set({
-          status: 'FINISHED',
+          status: 'COMPLETED',
           completedAt: new Date(),
           downloadTokenHash: tokenHash,
         })
@@ -161,7 +189,7 @@ export class SessionRepository {
             eq(sessions.id, id),
             eq(sessions.tenantId, tenantId),
             eq(sessions.boothId, boothId),
-            eq(sessions.status, 'STARTED'),
+            eq(sessions.status, 'IN_PROGRESS'),
           ),
         )
         .returning({ id: sessions.id });
@@ -189,7 +217,7 @@ export class SessionRepository {
       .where(
         and(
           eq(sessions.downloadTokenHash, tokenHash),
-          eq(sessions.status, 'FINISHED'),
+          eq(sessions.status, 'COMPLETED'),
           or(isNull(sessions.expiresAt), gt(sessions.expiresAt, new Date())),
         ),
       )

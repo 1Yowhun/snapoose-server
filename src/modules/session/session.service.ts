@@ -9,7 +9,11 @@ import { AppLogger } from '../../common/logger.service.js';
 import { SessionRepository } from './session.repository.js';
 import { RequestDevice } from '../../entity/requestUser.entity.js';
 import { isUUID } from 'class-validator';
-import type { SessionDto, SessionFiles, UploadItem } from '../../dto/session.dto.js';
+import type {
+  SessionDto,
+  SessionFiles,
+  UploadItem,
+} from '../../dto/session.dto.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { StorageService } from '../../shared/infra/cloudflare/storage.service.js';
 import { ConfigService } from '@nestjs/config';
@@ -35,8 +39,8 @@ export class SessionService {
     const { tenantId, boothId } = device;
     const byKey = await this.sessionRepository.findByIdempotencyKey(
       tenantId,
-      boothId,
       idempotencyKey,
+      boothId,
     );
     if (byKey) {
       if (byKey.paymentId !== id)
@@ -59,21 +63,29 @@ export class SessionService {
     if (!getPayment) throw new NotFoundException('Payment not found');
     if (getPayment.status !== 'PAID')
       throw new ConflictException('Payment is not paid');
-    const getMidtransOrderId = await this.midtrans.getStatus(
-      getPayment.midtransOrderId,
+    const isFreeOrder = Number(getPayment.productPriceSnapshot) === 0;
+    if (!isFreeOrder) {
+      const midtransStatus = await this.midtrans.getStatus(
+        getPayment.midtransOrderId,
+      );
+      const validMidtransStatuses = ['settlement', 'capture'];
+
+      if (
+        !midtransStatus.transaction_status ||
+        !validMidtransStatuses.includes(midtransStatus.transaction_status)
+      ) {
+        throw new ConflictException('Payment was not settled in Midtrans');
+      }
+    }
+
+    const frame = await this.sessionRepository.getFrameForProduct(
+      dto.frameId,
+      getPayment.productId,
+      tenantId,
     );
-    const {
-      status,
-      midtransOrderId,
-      frameCanvasWidth,
-      frameCanvasHeight,
-      ...sessionData
-    } = getPayment;
-    if (
-      getMidtransOrderId.transaction_status !== 'settlement' ||
-      getPayment.status !== 'PAID'
-    )
-      throw new ConflictException('Payment was not paid');
+    if (!frame)
+      throw new NotFoundException('Frame not available for this product');
+    const { status, midtransOrderId, ...sessionData } = getPayment;
 
     try {
       return await this.sessionRepository.createSession(
@@ -81,16 +93,16 @@ export class SessionService {
         boothId,
         dto.consentPublish,
         idempotencyKey,
-        sessionData,
-        dto.frameId
+        { ...sessionData, layoutMappingJson: frame.slots },
+        dto.frameId,
       );
     } catch (e: any) {
       if ((e.cause ?? e).code === '23505') {
         const winner =
           (await this.sessionRepository.findByIdempotencyKey(
             tenantId,
-            boothId,
             idempotencyKey,
+            boothId,
           )) ??
           (await this.sessionRepository.findByPayment(tenantId, boothId, id));
         if (winner) return winner;
@@ -108,8 +120,8 @@ export class SessionService {
     );
 
     if (!dataSession) throw new NotFoundException('Session not found');
-    if (dataSession.status === 'FINISHED')
-      throw new ConflictException('Session already finished');
+    if (dataSession.status === 'COMPLETED')
+      throw new ConflictException('Session already Completed');
 
     const prefix = dataSession.consentPublish ? 'public' : 'private';
 
@@ -132,7 +144,6 @@ export class SessionService {
         items,
       );
     } catch (e) {
-      // kalah balapan: file itu milik request pemenang, jangan dihapus
       if (!(e instanceof ConflictException)) {
         await this.storage
           .deleteMany(items.map((i) => i.key))
@@ -215,8 +226,8 @@ export class SessionService {
     );
 
     if (!dataSession) throw new NotFoundException('Session not found');
-    if (dataSession.status === 'FINISHED')
-      throw new ConflictException('Session already finished');
+    if (dataSession.status === 'COMPLETED')
+      throw new ConflictException('Session already Completed');
 
     // const updateStatus = await this.sessionRepository.
     return id;
