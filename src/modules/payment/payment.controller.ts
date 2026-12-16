@@ -39,9 +39,9 @@ export class PaymentController {
 
   @DeviceOnly()
   @Get(':id/status')
-  @ResponseMessage('Test get status')
+  @ResponseMessage('Payment status retrieved successfully')
   @Header('content-type', 'application/json')
-  async Test(
+  async paymentGetStatus(
     @Param('id', new ParseUUIDPipe()) id: string,
     @CurrentUser() device: RequestDevice,
   ) {
@@ -56,20 +56,23 @@ export class PaymentController {
   @HttpCode(HttpStatus.OK)
   @ResponseMessage('Webhook successfully')
   async getWebhook(
-    @Req() req: Request,
     @Body() notification: MidtransNotification,
   ) {
-    console.log('Webhook incoming', {
-      method: req.method,
-      url: req.originalUrl,
-      contentType: req.headers['content-type'],
-      contentLength: req.headers['content-length'],
-      bodyPresent: req.body != null,
-      bodyKeys: req.body ? Object.keys(req.body) : [],
-      notificationPresent: notification != null,
-    });
-
     await this.paymentService.handleNotification(notification);
     return { received: true };
+  }
+
+  @DeviceOnly()
+  @Get(':id/status')
+  @ResponseMessage('Test get status')
+  @Header('content-type', 'application/json')
+  async Test(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentUser() device: RequestDevice,
+  ) {
+    return await this.paymentService.getStatusMidtrans(
+      id,
+      device
+    );
   }
 }
