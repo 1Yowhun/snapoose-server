@@ -20,6 +20,7 @@ import {
 } from '../../../entity/requestUser.entity.js';
 import {
   CreateVoucherDto,
+  UpdateVoucherDto,
   VoucherFilterDto,
   validateVouhcerDto,
 } from '../../../dto/voucher.dto.js';
@@ -53,17 +54,17 @@ export class VoucherController {
     return newVoucher;
   }
 
-  @ResponseMessage('Voucher status updated successfully')
-  @Patch(':id/status')
-  async setActive(
+  @ResponseMessage('Voucher updated successfully')
+  @Patch(':id')
+  async updateVoucher(
     @CurrentUser() user: RequestUser,
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() dto: SetActiveDto,
+    @Body() dto: UpdateVoucherDto,
   ) {
-    return await this.voucherService.patchVoucherActive(
+    return await this.voucherService.patchVoucherData(
       user.tenantId,
       id,
-      dto.isActive,
+      dto,
       user.sub,
     );
   }

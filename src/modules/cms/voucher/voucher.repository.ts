@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   HttpException,
   Inject,
@@ -11,7 +12,11 @@ import {
   voucherBooths,
   vouchers,
 } from '../../../shared/infra/database/schema/voucher.schema.js';
-import { QuotaStatus, VoucherFilterDto } from '../../../dto/voucher.dto.js';
+import {
+  QuotaStatus,
+  UpdateVoucherDto,
+  VoucherFilterDto,
+} from '../../../dto/voucher.dto.js';
 import {
   SQL,
   and,
@@ -35,9 +40,7 @@ import { setWibTime } from '../../../common/utils/wibDate.js';
 import { convertCSV } from '../../../common/utils/csv.js';
 
 export class VoucherRepository {
-  constructor(
-    @Inject(DRIZZLE) private readonly db: NodePgDatabase
-  ) {}
+  constructor(@Inject(DRIZZLE) private readonly db: NodePgDatabase) {}
 
   async createVoucher(data: NewVoucher, boothIds: string[]) {
     const uniqueBoothIds = [...new Set(boothIds)];
@@ -185,7 +188,11 @@ export class VoucherRepository {
     return row ?? null;
   }
 
-  async getVoucherByCode(tenantId: string, boothId: string, voucherCode: string) {
+  async getVoucherByCode(
+    tenantId: string,
+    boothId: string,
+    voucherCode: string,
+  ) {
     const normalizedCode = voucherCode.trim().toUpperCase();
 
     const [data] = await this.db
@@ -241,21 +248,43 @@ export class VoucherRepository {
   async updateActive(
     tenantId: string,
     id: string,
-    isActive: boolean,
+    data: UpdateVoucherDto,
     userId: string,
   ) {
-    await Promise.all([
-      this.db
+    const { boothIds, validUntil, ...restVoucherData } = data;
+    const uniqueBoothIds = boothIds ? [...new Set(boothIds)] : undefined;
+    const updatePayload = {
+      ...restVoucherData,
+      ...(validUntil !== undefined && { validUntil: new Date(validUntil) }),
+      updatedAt: new Date(),
+      updatedBy: userId,
+    };
+    return this.db.transaction(async (tx) => {
+      if (uniqueBoothIds?.length) {
+        const validBooths = await tx
+          .select({ id: booths.id })
+          .from(booths)
+          .where(
+            and(
+              eq(booths.tenantId, tenantId),
+              inArray(booths.id, uniqueBoothIds),
+            ),
+          );
+        if (validBooths.length !== uniqueBoothIds.length) {
+          throw new BadRequestException(
+            'One or more booths were not found or do not belong to this tenant',
+          );
+        }
+      }
+      const [updatedVoucher] = await tx
         .update(vouchers)
-        .set({ isActive, updatedAt: new Date(), updatedBy: userId })
-        .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, id))),
-      this.db
-        .insert(catalogues)
-        .values({ tenantId: tenantId, voucherSync: sql`now()` })
-        .onConflictDoUpdate({
-          target: catalogues.tenantId,
-          set: { voucherSync: sql`now()` },
-        }),
-    ]);
+        .set(updatePayload)
+        .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, id)))
+        .returning();
+
+      if (!updatedVoucher) throw new NotFoundException('Product not found');
+
+      return updatedVoucher;
+    });
   }
 }

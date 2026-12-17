@@ -7,6 +7,7 @@ import { AppLogger } from '../../../common/logger.service.js';
 import { VoucherRepository } from './voucher.repository.js';
 import {
   CreateVoucherDto,
+  UpdateVoucherDto,
   VoucherFilterDto,
   validateVouhcerDto,
 } from '../../../dto/voucher.dto.js';
@@ -83,10 +84,10 @@ export class VoucherService {
     return vouchers;
   }
 
-  async patchVoucherActive(
+  async patchVoucherData(
     tenantId: string,
     id: string,
-    isActive: boolean,
+    dto: UpdateVoucherDto,
     userId: string,
   ) {
     const voucher = await this.voucherRepository.getVoucherById(tenantId, id);
@@ -95,11 +96,11 @@ export class VoucherService {
     const voucherUpdate = await this.voucherRepository.updateActive(
       tenantId,
       id,
-      isActive,
+      dto,
       userId,
     );
     this.logger.log(
-      `Voucher status updated: voucherId=${id} tenantId=${tenantId} userId=${userId} isActive=${isActive}`,
+      `Voucher updated: voucherId=${id} tenantId=${tenantId} userId=${userId}`,
       VoucherService.name,
     );
     return voucherUpdate;
