@@ -218,6 +218,65 @@ export class PaymentService {
     );
   }
 
+  async cancelPaymentMidtrans(paymentId: string, device: RequestDevice) {
+    const payment = await this.paymentRepository.findForDevice(
+      paymentId,
+      device.tenantId,
+      device.boothId,
+    );
+    if (!payment) throw new NotFoundException('Payment not found');
+
+    if (
+      payment.paymentStatus === 'CANCELLED' ||
+      payment.paymentStatus === 'EXPIRED'
+    ) {
+      return payment;
+    }
+
+    if (payment.paymentStatus !== 'PENDING')
+      throw new BadRequestException(
+        `Cannot cancel payment with status ${payment.paymentStatus?.toLowerCase() ?? ''}`,
+      );
+
+    const isExpired = payment.expiresAt
+      ? new Date(payment.expiresAt).getTime() <= Date.now()
+      : false;
+
+    if (!isExpired) {
+      try {
+        await this.midtrans.cancel(payment.midtransOrderId);
+      } catch {
+        const statusResponse = await this.midtrans.getStatus(
+          payment.midtransOrderId,
+        );
+        if (
+          statusResponse.transaction_status === 'settlement' ||
+          statusResponse.transaction_status === 'capture'
+        ) {
+          throw new ConflictException('Payment has already been paid');
+        }
+      }
+    }
+    const nextStatus = isExpired ? 'EXPIRED' : 'CANCELLED';
+
+    const cancelPayment = await this.paymentRepository.cancelAndReleaseVoucher(
+      payment.id,
+      nextStatus,
+    );
+    if (!cancelPayment) {
+      throw new ConflictException(
+        'Payment status has changed and cannot be cancelled',
+      );
+    }
+
+    this.logger.log(
+      `Payment status updated: status=${nextStatus} paymentId=${payment.id} tenantId=${device.tenantId} boothId=${device.boothId}`,
+      PaymentService.name,
+    );
+
+    return cancelPayment;
+  }
+
   private async replay(existing: Payment, dto: PaymentDto) {
     const same =
       existing.productId === dto.productId &&

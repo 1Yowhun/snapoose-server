@@ -19,7 +19,6 @@ import { CurrentUser } from '../../common/decorators/currentUser.decorator.js';
 import { RequestDevice } from '../../entity/requestUser.entity.js';
 import { Public } from '../../common/decorators/public.decorator.js';
 import type { MidtransNotification } from '../../shared/infra/midtrans/midtrans.client.js';
-import type { Request } from 'express';
 
 @Controller('payment')
 export class PaymentController {
@@ -45,34 +44,26 @@ export class PaymentController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @CurrentUser() device: RequestDevice,
   ) {
-    return await this.paymentService.getStatusMidtrans(
-      id,
-      device
-    );
+    return await this.paymentService.getStatusMidtrans(id, device);
   }
 
   @Public()
   @Post('webhook')
   @HttpCode(HttpStatus.OK)
   @ResponseMessage('Webhook successfully')
-  async getWebhook(
-    @Body() notification: MidtransNotification,
-  ) {
+  async getWebhook(@Body() notification: MidtransNotification) {
     await this.paymentService.handleNotification(notification);
     return { received: true };
   }
 
   @DeviceOnly()
-  @Get(':id/status')
-  @ResponseMessage('Test get status')
+  @Post(':id/cancel')
+  @ResponseMessage('Payment canceled successfully')
   @Header('content-type', 'application/json')
-  async Test(
+  async cancelPayment(
     @Param('id', new ParseUUIDPipe()) id: string,
     @CurrentUser() device: RequestDevice,
   ) {
-    return await this.paymentService.getStatusMidtrans(
-      id,
-      device
-    );
+    await this.paymentService.cancelPaymentMidtrans(id, device);
   }
 }
