@@ -1,6 +1,6 @@
 # Snapoose Pro — API Documentation
 
-Dokumentasi REST API backend Snapoose Pro, ditulis berdasarkan controller, DTO, service, repository, dan schema saat ini. Diperbarui pada **12 Desember 2026**.
+Dokumentasi REST API backend Snapoose Pro, ditulis berdasarkan controller, DTO, service, repository, dan schema saat ini. Diperbarui pada **17 Desember 2026**.
 
 Dokumentasi dipecah sesuai aplikasi yang memanggilnya:
 
@@ -116,12 +116,13 @@ Error internal: `{ "statusCode": 500, "message": "Internal server error" }`. Di 
 | PATCH  | `/product/:id`                                    | User token        | Dashboard | Dashboard |
 | POST   | `/voucher`                                        | User token        | Dashboard | Dashboard (`BULK` membalas file CSV) |
 | GET    | `/voucher`                                        | User token        | Dashboard | Dashboard |
-| PATCH  | `/voucher/:id/status`                             | User token        | Dashboard | Dashboard |
+| PATCH  | `/voucher/:id`                                    | User token        | Dashboard | Dashboard |
 | POST   | `/desk/install`                                   | User token + `X-DEVICE-ID` | Desktop | Desktop |
 | GET    | `/desk/sync`                                      | Device token      | Desktop   | Desktop |
 | POST   | `/voucher/validate`                               | Device token      | Desktop   | Desktop |
 | POST   | `/payment`                                        | Device token      | Desktop   | Desktop |
 | GET    | `/payment/:id/status`                             | Device token      | Desktop   | Desktop |
+| POST   | `/payment/:id/cancel`                             | Device token      | Desktop   | Desktop |
 | POST   | `/payment/webhook`                                | Public (Midtrans) | Midtrans  | Desktop |
 | POST   | `/session/:id`                                    | Device token      | Desktop   | Desktop |
 | PATCH  | `/session/:id/complete`                           | Device token      | Desktop   | Desktop |
@@ -129,6 +130,8 @@ Error internal: `{ "statusCode": 500, "message": "Internal server error" }`. Di 
 | GET    | `/public/sessions/:token`                         | Public (token)    | Download page | Public |
 | GET    | `/public/sessions/:token/media/:mediaId/download` | Public (token)    | Download page | Public |
 
-Relasi katalog: product ↔ booth (`product_booths`) dan frame ↔ product (`product_frames`), keduanya many-to-many. Frame tampil di booth lewat product; tabel `frame_booths` sudah dihapus. Payment tidak lagi menyimpan `frame_id`; frame dipilih untuk session (sedang dikerjakan).
+Relasi katalog: product ↔ booth (`product_booths`) dan frame ↔ product (`product_frames`), keduanya many-to-many. Frame tampil di booth lewat product; tabel `frame_booths` sudah dihapus. Payment tidak menyimpan `frame_id`; frame dipilih saat membuat session (`frameId` di `POST /session/:id`) dan harus terhubung ke product yang dibayar.
 
-Belum tersedia: `GET /frame/:id`, `PUT /voucher/:id`, refresh token, logout, hapus resource, GET tenant, pembatalan payment, penutupan session `STARTED` yang tertinggal, `GET /session/active`, dan pembuatan ulang QR download.
+Belum tersedia: `GET /frame/:id`, refresh token, logout, hapus resource, GET tenant, penandaan session `INTERRUPTED` beserta voucher kompensasinya, daftar session untuk dashboard, dan pembuatan ulang QR download.
+
+Status session sekarang `IN_PROGRESS` / `COMPLETED` / `INTERRUPTED` (sebelumnya `STARTED` / `FINISHED`). Migration database untuk perubahan ini **belum dibuat**; lihat [API-desktop.md](API-desktop.md#6-session).

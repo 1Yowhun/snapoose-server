@@ -18,6 +18,7 @@ import {
   Equals,
   Length,
   Matches,
+  IsOptional,
 } from 'class-validator';
 import { Transform } from 'class-transformer';
 import {
@@ -26,6 +27,7 @@ import {
   trimString,
 } from '../common/validation/transforms.js';
 import { IsDateOnOrAfter } from '../common/validation/isDateOnOrAfter.decorator.js';
+import { PartialType, PickType } from '@nestjs/mapped-types';
 
 export enum VoucherType {
   EVENT = 'EVENT',
@@ -44,7 +46,9 @@ export class CreateVoucherDto {
   })
   mode: VoucherGenerationMode;
 
-  @Transform(({ value }) => typeof value === 'string' ? value.trim().toUpperCase() : value)
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
   @IsString({ message: 'Voucher code must be a string' })
   @IsNotEmpty({ message: 'Voucher code is required' })
   @MaxLength(50, { message: 'Voucher code must not exceed 50 characters' })
@@ -101,14 +105,12 @@ export class CreateVoucherDto {
 }
 
 // Full-update (PUT) contract: keep the same required fields as creation.
-export class UpdateVoucherDto extends CreateVoucherDto {
-  @IsInt({ message: 'Used count must be an integer' })
-  @Min(0, { message: 'Used count must be greater than or equal to 0' })
-  @Max(2147483647, { message: 'Used count must not exceed 2147483647' })
-  usedCount: number;
-
-  @IsBoolean({ message: 'isActive must be a boolean (true or false)' })
-  isActive: boolean;
+export class UpdateVoucherDto extends PartialType(
+  PickType(CreateVoucherDto, ['quota', 'boothIds', 'validUntil'] as const),
+) {
+  @IsOptional()
+  @IsBoolean({ message: 'Status must be a boolean' })
+  isActive?: boolean;
 }
 
 export enum VoucherStatus {
@@ -222,3 +224,9 @@ export class validateVouhcerDto {
   })
   voucherCode: string;
 }
+export type VoucherUpdateInput = {
+  quota?: number;
+  isActive?: boolean;
+  validUntil?: Date;
+  boothIds?: string[];
+};

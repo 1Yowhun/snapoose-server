@@ -7,12 +7,14 @@ import { AppLogger } from '../../../common/logger.service.js';
 import { VoucherRepository } from './voucher.repository.js';
 import {
   CreateVoucherDto,
+  UpdateVoucherDto,
   VoucherFilterDto,
   validateVouhcerDto,
 } from '../../../dto/voucher.dto.js';
 import { RequestDevice } from '../../../entity/requestUser.entity.js';
 import { randomBytes, randomInt } from 'crypto';
 import { VoucherChildrenPoint } from '../../../shared/infra/database/schema/voucher.schema.js';
+import { setWibTime } from '../../../common/utils/wibDate.js';
 
 @Injectable()
 export class VoucherService {
@@ -83,26 +85,43 @@ export class VoucherService {
     return vouchers;
   }
 
-  async patchVoucherActive(
+  async patchVoucherData(
     tenantId: string,
     id: string,
-    isActive: boolean,
+    dto: UpdateVoucherDto,
     userId: string,
   ) {
     const voucher = await this.voucherRepository.getVoucherById(tenantId, id);
     if (!voucher) throw new NotFoundException('Voucher not found');
-
-    const voucherUpdate = await this.voucherRepository.updateActive(
+  
+    if (dto.quota !== undefined) {
+      // Kode BULK sudah dibuat saat create; mengubah angka quota tidak menambah/mengurangi kode
+      if (voucher.mode === 'BULK')
+        throw new BadRequestException('Quota of a bulk voucher cannot be changed');
+      if (dto.quota < voucher.usedCount)
+        throw new BadRequestException(
+          `Quota must not be less than used count (${voucher.usedCount})`,
+        );
+    }
+  
+    let validUntil: Date | undefined;
+    if (dto.validUntil !== undefined) {
+      validUntil = setWibTime(new Date(dto.validUntil)); 
+      if (voucher.validFrom && validUntil < voucher.validFrom)
+        throw new BadRequestException('Valid until must be on or after valid from');
+    }
+  
+    const updated = await this.voucherRepository.updateVoucher(
       tenantId,
       id,
-      isActive,
+      { ...dto, validUntil },
       userId,
     );
     this.logger.log(
-      `Voucher status updated: voucherId=${id} tenantId=${tenantId} userId=${userId} isActive=${isActive}`,
+      `Voucher updated: voucherId=${id} tenantId=${tenantId} userId=${userId}`,
       VoucherService.name,
     );
-    return voucherUpdate;
+    return updated;
   }
 
   async voucherValidation(data: RequestDevice, dto: validateVouhcerDto) {

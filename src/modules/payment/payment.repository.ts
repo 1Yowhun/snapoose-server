@@ -332,4 +332,63 @@ export class PaymentRepository {
 
     return data ?? null;
   }
+
+  async cancelAndReleaseVoucher(
+    paymentId: string,
+    nextStatus: 'CANCELLED' | 'EXPIRED',
+  ) {
+    return this.db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(payments)
+        .set({
+          paymentStatus: nextStatus,
+        })
+        .where(
+          and(
+            eq(payments.id, paymentId),
+            eq(payments.paymentStatus, 'PENDING'),
+          ),
+        )
+        .returning();
+
+      if (!updated) return null;
+
+      if (updated.voucherId) {
+        if (updated.voucherCode) {
+          // Jika ada voucherCode, baru update usedCount + (opsional) jsonb untuk BULK
+          await tx
+            .update(vouchers)
+            .set({
+              usedCount: sql`GREATEST(0, ${vouchers.usedCount} - 1)`,
+              voucherChildren: sql`
+                CASE
+                  WHEN ${vouchers.mode} = 'BULK' THEN (
+                    SELECT jsonb_agg(
+                      CASE
+                        WHEN elem->>'voucherCode' = ${updated.voucherCode}::text
+                        THEN jsonb_set(elem, '{quota}', to_jsonb((elem->>'quota')::int + 1))
+                        ELSE elem
+                      END
+                    )
+                    FROM jsonb_array_elements(${vouchers.voucherChildren}) AS elem
+                  )
+                  ELSE ${vouchers.voucherChildren}
+                END
+              `,
+            })
+            .where(eq(vouchers.id, updated.voucherId));
+        } else {
+          // Kalau tidak ada voucherCode, cukup rollback usedCount
+          await tx
+            .update(vouchers)
+            .set({
+              usedCount: sql`GREATEST(0, ${vouchers.usedCount} - 1)`,
+            })
+            .where(eq(vouchers.id, updated.voucherId));
+        }
+      }
+
+      return updated;
+    });
+  }
 }
