@@ -16,6 +16,7 @@ import {
   QuotaStatus,
   UpdateVoucherDto,
   VoucherFilterDto,
+  VoucherUpdateInput,
 } from '../../../dto/voucher.dto.js';
 import {
   SQL,
@@ -245,46 +246,58 @@ export class VoucherRepository {
     };
   }
 
-  async updateActive(
+  async updateVoucher(
     tenantId: string,
     id: string,
-    data: UpdateVoucherDto,
+    data: VoucherUpdateInput,
     userId: string,
   ) {
-    const { boothIds, validUntil, ...restVoucherData } = data;
+    const { boothIds, ...fields } = data;
     const uniqueBoothIds = boothIds ? [...new Set(boothIds)] : undefined;
-    const updatePayload = {
-      ...restVoucherData,
-      ...(validUntil !== undefined && { validUntil: new Date(validUntil) }),
-      updatedAt: new Date(),
-      updatedBy: userId,
-    };
-    return this.db.transaction(async (tx) => {
-      if (uniqueBoothIds?.length) {
-        const validBooths = await tx
-          .select({ id: booths.id })
-          .from(booths)
-          .where(
-            and(
-              eq(booths.tenantId, tenantId),
-              inArray(booths.id, uniqueBoothIds),
-            ),
-          );
-        if (validBooths.length !== uniqueBoothIds.length) {
-          throw new BadRequestException(
-            'One or more booths were not found or do not belong to this tenant',
-          );
+
+    try {
+      return await this.db.transaction(async (tx) => {
+        if (uniqueBoothIds) {
+          const validBooths = await tx
+            .select({ id: booths.id })
+            .from(booths)
+            .where(
+              and(
+                eq(booths.tenantId, tenantId),
+                inArray(booths.id, uniqueBoothIds),
+              ),
+            );
+          if (validBooths.length !== uniqueBoothIds.length)
+            throw new BadRequestException(
+              'One or more booths were not found or do not belong to this tenant',
+            );
         }
-      }
-      const [updatedVoucher] = await tx
-        .update(vouchers)
-        .set(updatePayload)
-        .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, id)))
-        .returning();
 
-      if (!updatedVoucher) throw new NotFoundException('Product not found');
+        const [updated] = await tx
+          .update(vouchers)
+          .set({ ...fields, updatedBy: userId })
+          .where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.id, id)))
+          .returning();
+        if (!updated) throw new NotFoundException('Voucher not found');
 
-      return updatedVoucher;
-    });
+        // Ganti seluruh relasi booth dengan daftar baru
+        if (uniqueBoothIds) {
+          await tx.delete(voucherBooths).where(eq(voucherBooths.voucherId, id));
+          await tx
+            .insert(voucherBooths)
+            .values(
+              uniqueBoothIds.map((boothId) => ({ voucherId: id, boothId })),
+            );
+        }
+
+        return updated;
+      });
+    } catch (err: any) {
+      if (err instanceof HttpException) throw err;
+      // usedCount naik di antara pengecekan service dan update ini
+      if ((err.cause ?? err).code === '23514')
+        throw new ConflictException('Quota must not be less than used count');
+      throw err;
+    }
   }
 }

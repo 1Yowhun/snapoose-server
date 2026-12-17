@@ -224,3 +224,9 @@ export class validateVouhcerDto {
   })
   voucherCode: string;
 }
+export type VoucherUpdateInput = {
+  quota?: number;
+  isActive?: boolean;
+  validUntil?: Date;
+  boothIds?: string[];
+};
