@@ -1,6 +1,6 @@
 # Snapoose Pro — API Desktop
 
-Endpoint untuk aplikasi desktop booth (Electron): instalasi perangkat, sinkronisasi frame, cek voucher, payment QRIS, session foto, dan heartbeat. Diperbarui pada **12 Desember 2026**.
+Endpoint untuk aplikasi desktop booth (Electron): instalasi perangkat, sinkronisasi frame, cek voucher, payment QRIS, session foto, dan heartbeat. Diperbarui pada **17 Desember 2026**.
 
 Aturan umum (base URL, format respons, format error, validasi) ada di [API.md](API.md). Endpoint dashboard ada di [API-dashboard.md](API-dashboard.md); halaman yang dibuka pelanggan setelah scan QR ada di [API-public.md](API-public.md).
 
@@ -24,9 +24,10 @@ Aturan umum (base URL, format respons, format error, validasi) ada di [API.md](A
 | GET    | `/private/desk`          | Device token                  | 200    | Protected device endpoint accessed successfully       | String `hello device` (cek token)                   |
 | POST   | `/desk/install`          | User token + `X-DEVICE-ID`    | 201    | Desktop Installation successfully                     | `{ products, encryptedTokenDevice }`; tiap product berisi `frames` |
 | GET    | `/desk/sync`             | Device token                  | 200    | Desktop synchronize data successfully                 | `null` atau array frame                             |
-| POST   | `/voucher/validate`      | Device token                  | 201    | Voucher is valid                                      | `{ voucherCode, discountPercent, usedCount, quota }` |
+| POST   | `/voucher/validate`      | Device token                  | 201    | Voucher is valid                                      | `{ id, discountPercent, mode, voucherCode }`        |
 | POST   | `/payment`               | Device token                  | 201    | Payment request processed                             | Payment                                             |
-| GET    | `/payment/:id/status`    | Device token                  | 200    | Test get status                                       | Payment                                             |
+| GET    | `/payment/:id/status`    | Device token                  | 200    | Payment status retrieved successfully                 | Payment                                             |
+| POST   | `/payment/:id/cancel`    | Device token                  | 201    | Payment canceled successfully                         | Tidak ada                                           |
 | POST   | `/payment/webhook`       | Public (dipanggil Midtrans)   | 200    | Webhook successfully                                  | `{ received: true }`                                |
 | POST   | `/session/:id`           | Device token                  | 201    | Session Photo has been processed                      | Session; `:id` = ID payment                         |
 | PATCH  | `/session/:id/complete`  | Device token                  | 200    | Session Photo has completed, please wait for qr photo | `{ url }`; `:id` = ID session                       |
@@ -39,7 +40,8 @@ login operator → POST /desk/install → (simpan device token)
 GET /desk/sync (polling)
 POST /voucher/validate (opsional, saat pelanggan mengetik kode)
 POST /payment → GET /payment/:id/status (polling) → PAID
-POST /session/{paymentId} → (foto, heartbeat) → PATCH /session/{sessionId}/complete → QR { url }
+                └─ pelanggan batal → POST /payment/:id/cancel
+POST /session/{paymentId} (+ frameId) → (foto, heartbeat) → PATCH /session/{sessionId}/complete → QR { url }
 ```
 
 ## 2. Header dan device token
@@ -237,7 +239,7 @@ Panduan desktop:
 
 ## 5. Payment
 
-Pembayaran QRIS melalui Midtrans Core API. `POST /payment` dan `GET /payment/:id/status` dipanggil aplikasi desktop dengan device token; `POST /payment/webhook` dipanggil Midtrans. Tidak memakai WebSocket: desktop melakukan polling ke endpoint status.
+Pembayaran QRIS melalui Midtrans Core API. `POST /payment`, `GET /payment/:id/status`, dan `POST /payment/:id/cancel` dipanggil aplikasi desktop dengan device token; `POST /payment/webhook` dipanggil Midtrans. Tidak memakai WebSocket: desktop melakukan polling ke endpoint status.
 
 ```http
 Authorization: Bearer <device token>
@@ -252,10 +254,13 @@ Tenant dan booth selalu diambil dari device token, bukan dari body.
 | --------------- | --------------------------------------------------------------------- | ------ |
 | `PENDING`       | Menunggu pembayaran. Normalnya `qrString` terisi                      | Tidak  |
 | `PAID`          | Sudah dibayar (Midtrans `settlement`), atau total Rp0 karena voucher  | Ya     |
-| `EXPIRED`       | QR kedaluwarsa (Midtrans `expire`). Kuota voucher dikembalikan        | Ya     |
+| `EXPIRED`       | QR kedaluwarsa (Midtrans `expire`), atau dibatalkan desktop setelah `expiresAt` lewat. Kuota voucher dikembalikan | Ya     |
 | `FAILED`        | Charge ditolak, atau Midtrans `cancel`/`deny`. Kuota voucher dikembalikan | Ya     |
+| `CANCELLED`     | Dibatalkan desktop lewat `POST /payment/:id/cancel` sebelum `expiresAt`. Kuota voucher dikembalikan | Ya     |
 
-Status hanya berpindah dari `PENDING` ke salah satu status final; update bersyarat `WHERE payment_status = 'PENDING'` membuat webhook dan polling yang datang bersamaan tidak saling menimpa, dan kuota voucher tidak dikembalikan dua kali. `PENDING` tidak pernah diubah menjadi `EXPIRED` hanya berdasarkan `expiresAt` lokal; status final selalu berasal dari jawaban Midtrans.
+Status hanya berpindah dari `PENDING` ke salah satu status final; update bersyarat `WHERE payment_status = 'PENDING'` membuat webhook, polling, dan pembatalan yang datang bersamaan tidak saling menimpa, dan kuota voucher tidak dikembalikan dua kali. Kuota yang dikembalikan termasuk `quota` kode anak voucher `BULK`, sehingga kode tersebut bisa dipakai lagi.
+
+Polling dan webhook tidak pernah mengubah `PENDING` menjadi `EXPIRED` hanya berdasarkan `expiresAt` lokal; status final berasal dari jawaban Midtrans. Pengecualiannya `POST /payment/:id/cancel`: jika `expiresAt` sudah lewat, payment langsung ditandai `EXPIRED` tanpa memanggil Midtrans.
 
 ### Bentuk data payment
 
@@ -317,27 +322,30 @@ Respons `201`:
   "message": "Voucher is valid",
   "statusCode": 201,
   "data": {
-    "voucherCode": "WELCOME10",
+    "id": "4f5a6b7c-8d9e-4f0a-9b1c-2d3e4f5a6b7c",
     "discountPercent": 10,
-    "usedCount": 3,
-    "quota": 100
+    "mode": "SINGLE",
+    "voucherCode": "WELCOME10"
   }
 }
 ```
 
-Syaratnya sama dengan voucher `SINGLE` pada payment: kode cocok, milik tenant dan booth token, aktif, dalam periode berlaku, dan kuota masih ada.
+| Field             | Keterangan                                                                                          |
+| ----------------- | --------------------------------------------------------------------------------------------------- |
+| `id`              | ID voucher. Untuk `BULK`, ID voucher induk                                                          |
+| `discountPercent` | Persen diskon (number). Desktop bisa menghitung perkiraan harga; nilai akhir tetap dari `POST /payment` |
+| `mode`            | `SINGLE` atau `BULK`                                                                                |
+| `voucherCode`     | Kode yang dikirim, sudah di-trim dan huruf besar                                                    |
 
-**Belum mendukung kode voucher `BULK`.** Endpoint ini hanya mencocokkan kolom `voucher_code` tanpa melihat `mode`, dan tidak mencari di `voucherChildren`. Akibatnya ada dua hasil yang berbeda dengan `POST /payment`:
+Sisa kuota (`usedCount`, `quota`) tidak lagi dikembalikan.
 
-- Kode anak seperti `PROMOV3RXSJ` dijawab `404` di sini, padahal bisa dipakai di `POST /payment`.
-- Prefix seperti `PROMO` dijawab **valid** di sini (dengan `usedCount`/`quota` total), padahal ditolak `404` di `POST /payment`.
- Sampai diperbaiki, desktop sebaiknya tetap melanjutkan ke `POST /payment` ketika validasi `404`, dan menganggap `POST /payment` sebagai penentu akhir.
+Aturan pencocokan **sama persis** dengan `POST /payment` (lihat tabel mode voucher di [Buat payment](#buat-payment--post-payment)): kode `SINGLE` dicocokkan dengan `voucher_code` dan kuotanya, sedangkan kode `BULK` dicocokkan dengan salah satu kode anak yang `quota`-nya masih > 0. Prefix `BULK` (misalnya `PROMO`) dijawab `404`.
 
 | Status | Message                                              | Penyebab                                                                         |
 | ------ | ---------------------------------------------------- | -------------------------------------------------------------------------------- |
 | 400    | Array pesan validasi                                 | Format `voucherCode` tidak valid                                                 |
 | 403    | `This endpoint requires a device token`              | Memakai user token                                                               |
-| 404    | `Voucher is not available, expired, or out of quota` | Kode tidak ada, nonaktif, di luar periode, kuota habis, atau tidak berlaku di booth ini |
+| 404    | `Voucher is not available, expired, or out of quota` | Kode tidak ada, nonaktif, di luar periode, kuota habis (termasuk kode `BULK` yang sudah dipakai), prefix `BULK`, atau tidak berlaku di booth ini |
 
 ### Buat payment — `POST /payment`
 
@@ -431,7 +439,36 @@ Dipanggil desktop setiap 3–5 detik selama layar QR tampil. `:id` adalah `data.
 
 Endpoint ini **tidak pernah membuat charge**. Jika polling menemukan `PENDING` tanpa `qrString`, desktop perlu mengirim ulang `POST /payment` dengan key dan body yang sama.
 
-Respons selalu `200` dengan `data` payment (bentuk sama seperti di atas). Error: `400` jika `:id` bukan UUID, `404 Payment not found`.
+Respons selalu `200` dengan message `Payment status retrieved successfully` dan `data` payment (bentuk sama seperti di atas). Error: `400` jika `:id` bukan UUID, `404 Payment not found`.
+
+### Batalkan payment — `POST /payment/:id/cancel`
+
+Dipanggil desktop ketika pelanggan menekan tombol batal/kembali di layar QR, atau ketika desktop ingin menutup payment `PENDING` yang ditinggalkan. `:id` adalah ID payment, divalidasi `ParseUUIDPipe`. Tidak ada body dan tidak memakai `Idempotency-Key`.
+
+Langkah backend:
+
+1. Cari payment berdasarkan `id`, tenant, dan booth token. Tidak ditemukan → `404 Payment not found`.
+2. Sudah `CANCELLED` atau `EXPIRED` → langsung sukses tanpa mengubah apa pun. Endpoint ini aman diulang.
+3. Status lain selain `PENDING` (`PAID`, `FAILED`, termasuk payment Rp0 yang langsung `PAID`) → `400 Cannot cancel payment with status {status}`.
+4. Jika `expiresAt` **belum** lewat: kirim `POST /v2/{orderId}/cancel` ke Midtrans.
+   - Jika Midtrans gagal (error apa pun), backend mengecek status ke Midtrans. `settlement`/`capture` → `409 Payment has already been paid`. Status lain → pembatalan tetap dilanjutkan.
+   - Jika pengecekan status itu juga gagal, error diteruskan ke desktop dan payment tidak diubah.
+5. Jika `expiresAt` **sudah** lewat, Midtrans tidak dipanggil.
+6. Dalam satu transaction: ubah payment `PENDING` menjadi `CANCELLED` (sebelum `expiresAt`) atau `EXPIRED` (setelah `expiresAt`), lalu kembalikan kuota voucher: `usedCount` induk − 1, dan untuk `BULK`, `quota` kode anak + 1. Jika payment sudah berubah status di antara langkah 1 dan 6 (misalnya webhook `settlement` masuk), `409 Payment status has changed and cannot be cancelled`.
+
+Catatan: `expiresAt` yang `null` dianggap **belum** lewat, sehingga Midtrans tetap dipanggil.
+
+Respons `201`, message `Payment canceled successfully`, **tanpa `data`**. Status akhir (`CANCELLED` atau `EXPIRED`) tidak dikembalikan; panggil `GET /payment/:id/status` bila desktop membutuhkannya.
+
+| Status | Message                                               | Penyebab                                                                |
+| ------ | ----------------------------------------------------- | ----------------------------------------------------------------------- |
+| 400    | Pesan dari `ParseUUIDPipe`                            | `:id` bukan UUID                                                        |
+| 400    | `Cannot cancel payment with status paid` (atau `failed`) | Payment sudah final selain `CANCELLED`/`EXPIRED`                     |
+| 404    | `Payment not found`                                   | Payment tidak ada, atau bukan milik tenant/booth token                  |
+| 409    | `Payment has already been paid`                       | Midtrans menolak pembatalan karena pelanggan sudah membayar             |
+| 409    | `Payment status has changed and cannot be cancelled`  | Status berubah bersamaan dengan pembatalan (misalnya webhook `settlement`) |
+
+Jika dijawab `409`, cek `GET /payment/:id/status`: kemungkinan besar payment sudah `PAID` dan pelanggan harus dilanjutkan ke sesi foto, bukan dikembalikan ke pilih paket.
 
 ### Webhook Midtrans — `POST /payment/webhook`
 
@@ -463,7 +500,8 @@ Sukses: `200`, `data: { "received": true }`. Selain `200`, Midtrans akan mengiri
 4. Polling `GET /payment/{id}/status` setiap 3–5 detik. Jadwalkan panggilan berikutnya **setelah** respons sebelumnya selesai; perlambat interval jika error.
 5. Berhenti polling saat `paymentStatus` final atau layar QR ditutup:
    - `PAID` → lanjut ke sesi foto: kirim `POST /session/{paymentId}` (lihat [Session](#6-session)). Pembuatan session tidak otomatis; desktop yang memanggilnya.
-   - `EXPIRED`/`FAILED` → kembali ke pilih paket. Pembayaran berikutnya wajib memakai **Idempotency-Key baru**; key lama selalu mengembalikan payment lama.
+   - `EXPIRED`/`FAILED`/`CANCELLED` → kembali ke pilih paket. Pembayaran berikutnya wajib memakai **Idempotency-Key baru**; key lama selalu mengembalikan payment lama.
+   - Pelanggan menekan batal → kirim `POST /payment/{id}/cancel` lalu hentikan polling. Jika dijawab `409`, payment kemungkinan sudah dibayar: cek status dan lanjutkan ke sesi foto bila `PAID`.
 6. Saat countdown habis, tampilkan "Memeriksa pembayaran…" dan teruskan polling sampai backend mengembalikan status final; pelanggan bisa membayar di detik terakhir.
 7. Setelah restart aplikasi: jika ada `id` tersimpan, panggil `GET /payment/{id}/status`; jika hanya ada key + body (crash sebelum menerima respons), kirim ulang `POST /payment` dengan key dan body yang sama.
 8. Hapus key, body, dan `id` dari penyimpanan lokal setelah status final ditangani.
@@ -474,7 +512,7 @@ QR sandbox tidak bisa dibayar dengan aplikasi e-wallet sungguhan. Salin `qrStrin
 
 ## 6. Session
 
-Session adalah satu pelaksanaan sesi foto untuk satu payment. Dibuat setelah payment `PAID`, lalu diselesaikan ketika pelanggan menekan tombol selesai/unduh QR. Kedua endpoint dipanggil aplikasi desktop dengan device token; tenant dan booth selalu diambil dari token, bukan dari body.
+Session adalah satu pelaksanaan sesi foto untuk satu payment. Dibuat setelah payment `PAID` dengan frame pilihan pelanggan, lalu diselesaikan ketika pelanggan menekan tombol selesai/unduh QR. Semua endpoint dipanggil aplikasi desktop dengan device token; tenant dan booth selalu diambil dari token, bukan dari body.
 
 ```http
 Authorization: Bearer <device token>
@@ -487,16 +525,19 @@ POST /payment  →  PAID  →  POST /session/{paymentId}  →  (foto)  →  PATC
 
 Perhatikan perbedaan ID: `POST /session/:id` memakai **ID payment**, sedangkan `PATCH /session/:id/complete` memakai **ID session** (`data.id` dari respons POST).
 
-> **Sedang dikerjakan: pemilihan frame pindah ke session.** `frameId` sudah dihapus dari payment, sehingga session tidak bisa lagi mengambil frame dan `layoutMappingJson` dari payment. `SessionDto` sudah ditambah field `frameId` dan `paymentId` (UUID v4), tetapi belum dipakai: controller masih mengimpor `SessionDto` sebagai `type` (tanpa validasi runtime) dan service belum membaca kedua field itu. Repository session juga masih membaca `payments.frameId` yang sudah tidak ada, sehingga **`POST /session/:id` belum bisa dipakai** sampai bagian ini selesai. Uraian di bawah menggambarkan alur sebelum perubahan; kolom `frameId` dan `layoutMappingJson` nantinya diisi dari frame yang dikirim desktop.
+> **Perlu migration database.** Status session di kode sudah berganti menjadi `IN_PROGRESS` / `COMPLETED` / `INTERRUPTED`, dan ada kolom baru `stage`. Belum ada file migration untuk perubahan ini (migration terakhir `20261212100040_goofy_cardiac`), sehingga database masih memakai `STARTED`/`FINISHED`. Sebelum migration dijalankan, session baru tersimpan `STARTED` (default lama) dan `PATCH /session/:id/complete` selalu gagal `409`, karena kode mencari `status = 'IN_PROGRESS'`. Lihat [batasan](#9-batasan-implementasi).
 
 ### Status session
 
-| `status`   | Arti                                                                 | Final? |
-| ---------- | -------------------------------------------------------------------- | ------ |
-| `STARTED`  | Session dibuat, foto belum diselesaikan                              | Tidak  |
-| `FINISHED` | File sudah diunggah, media tercatat, dan token download dibuat       | Ya     |
+| `status`      | Arti                                                                      | Final? |
+| ------------- | ------------------------------------------------------------------------- | ------ |
+| `IN_PROGRESS` | Session dibuat, foto belum diselesaikan. Nilai awal                       | Tidak  |
+| `COMPLETED`   | File sudah diunggah, media tercatat, dan token download dibuat            | Ya     |
+| `INTERRUPTED` | Session terputus (booth berhenti mengirim heartbeat). **Belum ada kode yang mengisi status ini**; rencananya dibahas di [Heartbeat](#7-heartbeat-belum-selesai) | Ya |
 
-Hanya dua nilai ini yang diizinkan oleh constraint database `session_status_valid`. Perpindahan `STARTED` → `FINISHED` memakai update bersyarat `WHERE status = 'STARTED'`, sehingga dua request `complete` yang datang bersamaan hanya berhasil satu kali.
+Perpindahan `IN_PROGRESS` → `COMPLETED` memakai update bersyarat `WHERE status = 'IN_PROGRESS'`, sehingga dua request `complete` yang datang bersamaan hanya berhasil satu kali, dan session `INTERRUPTED` tidak bisa diselesaikan.
+
+Kolom `stage` mencatat langkah pelanggan: `TAKING_PHOTOS` (nilai awal), `EDITING`, atau `SCANNING`. Saat ini kolom hanya diisi default; heartbeat belum mengubahnya.
 
 ### Mulai session — `POST /session/:id`
 
@@ -510,31 +551,42 @@ Content-Type: application/json
 | Input                    | Tipe    | Validasi / perilaku                                                                                |
 | ------------------------ | ------- | -------------------------------------------------------------------------------------------------- |
 | Header `Idempotency-Key` | string  | Wajib, UUID. Dibuat desktop sebelum request pertama dan dipakai ulang pada setiap retry            |
-| Body `consentPublish`    | boolean | `true` atau `false`. `true` = file disimpan tanpa batas waktu; `false` = link berlaku 7 hari       |
-| Body `frameId`           | string  | **Rencana**, UUID v4. Frame yang dipilih pelanggan; sudah ada di DTO tetapi belum dipakai service  |
-| Body `paymentId`         | string  | **Rencana**, UUID v4. Sudah ada di DTO tetapi belum dipakai; saat ini ID payment diambil dari path `:id` |
+| Body `consentPublish`    | boolean | Wajib, `true` atau `false` (string `"true"`/`"false"` juga diterima). `true` = file disimpan tanpa batas waktu; `false` = link berlaku 7 hari |
+| Body `frameId`           | string  | Wajib, UUID v4. Frame yang dipilih pelanggan. Harus milik tenant, aktif, dalam periode berlaku, dan terhubung ke product payment (`product_frames`) |
+| Body `paymentId`         | string  | Wajib, UUID v4, tetapi **tidak dipakai**. ID payment tetap diambil dari path `:id`; isi dengan nilai yang sama |
 
 ```json
-{ "consentPublish": false }
+{
+  "consentPublish": false,
+  "frameId": "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a",
+  "paymentId": "3f0a6d1e-6c1f-4a8e-9b0a-1f2e3d4c5b6a"
+}
 ```
+
+Field lain ditolak `400` (`forbidNonWhitelisted`).
 
 Langkah backend:
 
-1. Cari session berdasarkan `Idempotency-Key` (dibatasi tenant dan booth token). Jika ada dan `paymentId`-nya sama, session itu dikembalikan; jika `paymentId` berbeda, `409`.
+1. Cari session berdasarkan `Idempotency-Key` (dibatasi tenant dan booth token). Jika ada dan `paymentId`-nya sama dengan `:id`, session itu dikembalikan; jika berbeda, `409`.
 2. Cari session berdasarkan payment. Jika payment sudah punya session (misalnya key hilang lalu desktop mengirim key baru), session yang ada dikembalikan.
 3. Ambil payment untuk tenant dan booth token. Tidak ditemukan → `404`. Status database bukan `PAID` → `409`.
-4. Cek ke Midtrans (`GET /v2/{orderId}/status`). Jika `transaction_status` bukan `settlement` → `409`.
-5. Simpan session `STARTED`. Kolom snapshot diisi dari data saat ini:
+4. Jika total payment bukan Rp0: cek ke Midtrans (`GET /v2/{orderId}/status`). Jika `transaction_status` bukan `settlement` atau `capture` → `409`. Payment Rp0 (voucher 100%) tidak dicek ke Midtrans.
+5. Cek frame: `frameId` harus milik tenant token, `isActive = true`, sekarang berada dalam `validFrom`–`validUntil` (null = tanpa batas), dan terhubung ke product payment. Jika tidak → `404 Frame not available for this product`.
+6. Simpan session `IN_PROGRESS` dengan `stage = TAKING_PHOTOS`. Kolom diisi dari data saat ini:
 
    | Kolom session             | Sumber                                           |
    | ------------------------- | ------------------------------------------------ |
+   | `frameId`                 | `frameId` dari body                              |
+   | `productId`, `voucherId`  | Dari payment (`voucherId` null jika tanpa voucher) |
    | `productNameSnapshot`     | `products.name`                                  |
    | `productPriceSnapshot`    | `payments.totalAmount` (total setelah diskon)    |
    | `productDiscountSnapshot` | `payments.discountAmount`                        |
-   | `layoutMappingJson`       | `frames.slots` (disalin; perubahan frame tidak memengaruhi session yang sudah ada). Sebelumnya diambil lewat `payments.frameId`; akan diambil dari `frameId` di body |
+   | `layoutMappingJson`       | `frames.slots` dari frame di body (disalin; perubahan frame tidak memengaruhi session yang sudah ada) |
    | `expiresAt`               | `null` jika `consentPublish = true`; selain itu waktu pembuatan + 7 hari |
 
-6. Jika insert bentrok unique constraint (`23505`; dua request dengan key yang sama masuk bersamaan), backend mengambil session pemenang dan mengembalikannya.
+7. Jika insert bentrok unique constraint (`23505`; dua request dengan key yang sama masuk bersamaan), backend mengambil session pemenang dan mengembalikannya.
+
+Pada replay (langkah 1 dan 2), `frameId` di body tidak dicek ulang; session dikembalikan dengan frame yang tersimpan saat pertama dibuat.
 
 Satu payment hanya bisa punya satu session (unique `paymentId`).
 
@@ -553,12 +605,15 @@ Respons `201` berisi seluruh baris session:
     "productId": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
     "voucherId": null,
     "paymentId": "3f0a6d1e-6c1f-4a8e-9b0a-1f2e3d4c5b6a",
-    "status": "STARTED",
+    "status": "IN_PROGRESS",
+    "stage": "TAKING_PHOTOS",
     "consentPublish": false,
     "productNameSnapshot": "Photo Session",
     "productPriceSnapshot": "28000.00",
     "productDiscountSnapshot": "0.00",
-    "layoutMappingJson": [{ "x": 0, "y": 0, "width": 500, "height": 500 }],
+    "layoutMappingJson": [
+      { "x": 40, "y": 60, "width": 500, "height": 500, "photoIndex": 0, "color": "#FFFFFF", "rotation": 0 }
+    ],
     "idempotencyKey": "0b7f8c1e-5d2a-4e63-9a41-7c8d9e0f1a2b",
     "downloadTokenHash": null,
     "createdAt": "2026-11-26T03:00:00.000Z",
@@ -574,9 +629,11 @@ Replay (key sama, atau payment yang sama) juga dijawab `201` dengan session yang
 | ------ | -------------------------------------------------------- | ---------------------------------------------------------- |
 | 400    | `Idempotency-key must be a valid UUID`                   | Header tidak ada / bukan UUID                              |
 | 400    | Pesan dari `ParseUUIDPipe`                               | `:id` bukan UUID                                           |
+| 400    | Array pesan validasi                                     | `consentPublish` bukan boolean, `frameId`/`paymentId` tidak ada atau bukan UUID v4, atau ada field lain |
 | 404    | `Payment not found`                                      | Payment tidak ada, atau bukan milik tenant/booth token     |
+| 404    | `Frame not available for this product`                   | Frame tidak ada, milik tenant lain, nonaktif, di luar periode, atau tidak terhubung ke product payment |
 | 409    | `Payment is not paid`                                    | Status payment di database bukan `PAID`                    |
-| 409    | `Payment was not paid`                                   | Midtrans belum melaporkan `settlement`                     |
+| 409    | `Payment was not settled in Midtrans`                    | Midtrans belum melaporkan `settlement`/`capture` (payment berbayar) |
 | 409    | `Idempotency-Key was already used with different data`   | Key dipakai ulang untuk payment lain                       |
 
 ### Selesaikan session — `PATCH /session/:id/complete`
@@ -594,11 +651,11 @@ Batas Multer: maksimal 13 file per request dan 25 MB per file. Field file lain d
 
 Langkah backend:
 
-1. Cari session untuk tenant dan booth token. Tidak ditemukan → `404`; sudah `FINISHED` → `409`.
+1. Cari session untuk tenant dan booth token. Tidak ditemukan → `404`; sudah `COMPLETED` → `409 Session already Completed`. Session `INTERRUPTED` tidak ditolak di langkah ini, tetapi gagal `409` di langkah 4 setelah file terunggah.
 2. Tentukan prefix R2: `public` jika `consentPublish = true`, selain itu `private`.
 3. Unggah semua file ke R2 secara paralel dengan key yang dibuat server (tabel di bawah). Nama file dari client tidak dipakai.
-4. Dalam satu transaction: ubah session menjadi `FINISHED` (isi `completedAt` dan `downloadTokenHash`), lalu insert satu baris `media` per file. Jika update tidak mengenai baris (request lain sudah menyelesaikan), `409` dan seluruh transaction dibatalkan.
-5. Jika langkah 3 atau 4 gagal selain karena `409`, file yang sudah terunggah dihapus dari R2. Kegagalan penghapusan hanya dicatat di log. Pada `409`, file tidak dihapus karena key-nya sama dengan milik request yang menang.
+4. Dalam satu transaction: ubah session `IN_PROGRESS` menjadi `COMPLETED` (isi `completedAt` dan `downloadTokenHash`), lalu insert satu baris `media` per file. Jika update tidak mengenai baris (request lain sudah menyelesaikan, atau session bukan `IN_PROGRESS`), `409 Session already finished` dan seluruh transaction dibatalkan.
+5. Jika langkah 3 atau 4 gagal selain karena `409`, file yang sudah terunggah dihapus dari R2. Kegagalan penghapusan hanya dicatat di log. Pada `409`, file tidak dihapus karena key-nya sama dengan milik request yang menang. Akibatnya, file dari percobaan `complete` pada session `INTERRUPTED` tertinggal di R2.
 6. Respons berisi URL halaman download.
 
 Key R2 dan urutan tampil (`position`):
@@ -633,7 +690,8 @@ Key R2 dan urutan tampil (`position`):
 | 400    | `{field} must not exceed {n}MB`                               | File melebihi batas per field                                     |
 | 400/413 | Error dari Multer                                            | Field file tidak dikenal, lebih dari 13 file, atau file lebih dari 25 MB (perilaku bawaan Nest; belum diuji) |
 | 404    | `Session not found`                                           | Session tidak ada, atau bukan milik tenant/booth token            |
-| 409    | `Session already finished`                                    | Session sudah `FINISHED`, atau request lain menyelesaikannya lebih dulu |
+| 409    | `Session already Completed`                                   | Session sudah `COMPLETED` saat dicek di awal                      |
+| 409    | `Session already finished`                                    | Request lain menyelesaikannya lebih dulu, atau session `INTERRUPTED` |
 
 ### Retensi file
 
@@ -646,12 +704,12 @@ Key R2 dan urutan tampil (`position`):
 
 ### Panduan integrasi desktop — session
 
-1. Setelah payment `PAID`, buat `Idempotency-Key` baru (UUID) untuk session dan simpan di penyimpanan lokal bersama `paymentId`.
-2. Kirim `POST /session/{paymentId}` dengan body `consentPublish`. Jika timeout atau jaringan putus, ulangi dengan key yang **sama**; jangan membuat key baru pada retry.
+1. Setelah payment `PAID` dan pelanggan memilih frame, buat `Idempotency-Key` baru (UUID) untuk session dan simpan di penyimpanan lokal bersama `paymentId` dan `frameId`. Frame yang ditawarkan harus berasal dari `products[].frames` milik product yang dibayar (data install), karena backend menolak frame yang tidak terhubung ke product tersebut.
+2. Kirim `POST /session/{paymentId}` dengan body `consentPublish`, `frameId`, dan `paymentId` (sama dengan path). Jika timeout atau jaringan putus, ulangi dengan key yang **sama**; jangan membuat key baru pada retry. Jika `404 Frame not available for this product`, frame sudah dinonaktifkan atau dilepas dari product: minta pelanggan memilih frame lain (key yang sama boleh dipakai karena session belum dibuat).
 3. Simpan `data.id` (ID session). Jika key hilang (misalnya penyimpanan lokal terhapus), kirim ulang dengan key baru: backend mengembalikan session yang sudah ada untuk payment tersebut.
 4. Setelah sesi foto selesai dan pelanggan menekan tombol selesai, kirim `PATCH /session/{sessionId}/complete` dengan form-data: ulangi `photos` untuk tiap foto, lalu `framed`, `gif`, dan `livePhoto`.
 5. Tampilkan QR dari `data.url`. Simpan URL itu selama QR masih tampil; token tidak bisa dipulihkan dari server.
-6. Jika `PATCH` dijawab `409 Session already finished` setelah respons sebelumnya hilang, session sudah selesai di server tetapi URL tidak dapat diambil lagi (lihat batasan).
+6. Jika `PATCH` dijawab `409 Session already Completed` atau `409 Session already finished` setelah respons sebelumnya hilang, session sudah selesai di server tetapi URL tidak dapat diambil lagi (lihat batasan).
 7. Hapus key dan data lokal setelah QR berhasil ditampilkan.
 
 Halaman yang dibuka dari `data.url` dijelaskan di [API-public.md](API-public.md).
@@ -662,25 +720,40 @@ Halaman yang dibuka dari `data.url` dijelaskan di [API-public.md](API-public.md)
 
 > **Masih dalam pengerjaan.** Path, body, dan respons di bawah adalah kondisi kode saat ini dan akan berubah. Jangan dipakai untuk logika recovery sebelum selesai.
 
-Tujuannya: desktop mengirim sinyal "masih hidup" selama sesi foto berjalan, sehingga backend bisa mengenali session yang terputus (crash/interrupted) dan desktop bisa melanjutkan session yang sama setelah restart.
+Tujuannya: tanpa WebSocket, desktop mengirim sinyal "masih hidup" beserta langkah pelanggan (`stage`) selama sesi foto berjalan. Jika booth berhenti mengirim heartbeat terlalu lama, backend menandai session `INTERRUPTED` dan membuat voucher gratis sebagai kompensasi.
 
-Kondisi saat ini:
+Kondisi kode saat ini:
 
 - Path memakai ejaan `hearbeat` (tanpa `t`). `:id` adalah ID session, divalidasi `ParseUUIDPipe`.
-- Backend mencari session untuk tenant dan booth token. Tidak ditemukan → `404 Session not found`; sudah `FINISHED` → `409 Session already finished`.
-- **Belum menyimpan apa pun.** Kolom `last_heartbeat_at` / `client_state` belum ada di tabel `session`.
+- Body divalidasi sebagai **`SessionDto`** (DTO milik `POST /session/:id`), sehingga request harus membawa `consentPublish`, `frameId`, dan `paymentId` agar tidak ditolak `400`. Nilainya tidak dipakai. DTO yang seharusnya, `CreateActivityDto` (`status`: `TAKING_PHOTOS`, `EDITING`, `SCANNING`) di `src/dto/hearBeat.dto.ts`, belum dipakai.
+- Backend mencari session untuk tenant dan booth token. Tidak ditemukan → `404 Session not found`; sudah `COMPLETED` → `409 Session already Completed`. Session `INTERRUPTED` tidak ditolak.
+- **Belum menyimpan apa pun.** Kolom `stage` sudah ada di schema (belum di-migrate), tetapi tidak diubah, dan kolom `last_heartbeat_at` belum ada.
 - Respons `201`, message default `Request completed successfully`, `data` berisi ID session.
-- Body dideklarasikan sebagai `SessionDto` melalui import `type`, sehingga body **tidak divalidasi**. DTO `CreateActivityDto` (`status`: `TAKING_PHOTOS`, `EDITING`, `SCANNING`) di `src/dto/hearBeat.dto.ts` sudah ada tetapi belum dipakai.
 
-Rencana yang sudah dibahas (belum diimplementasikan):
+Rancangan yang sudah disepakati (belum diimplementasikan):
 
-| Bagian            | Rencana                                                                                      |
-| ----------------- | -------------------------------------------------------------------------------------------- |
-| Interval          | Desktop mengirim heartbeat setiap ~10 detik selama session `STARTED`                         |
-| Ambang interrupted | Session dianggap terputus jika `now - last_heartbeat_at > 30 detik`, dihitung saat dibaca (tanpa job) |
-| Penyimpanan       | `UPDATE session SET last_heartbeat_at = now(), client_state = ? WHERE id AND tenant AND booth AND status = 'STARTED'` |
-| Body              | `{ "status": "TAKING_PHOTOS" }` divalidasi enum                                               |
-| Recovery          | Endpoint `GET /session/active` untuk booth token, ditambah checkpoint foto lokal di Electron |
+| Bagian              | Rancangan                                                                                     |
+| ------------------- | --------------------------------------------------------------------------------------------- |
+| Body                | `{ "stage": "TAKING_PHOTOS" \| "EDITING" \| "SCANNING" }`                                       |
+| Penyimpanan         | `UPDATE session SET stage = ?, last_heartbeat_at = now() WHERE id AND tenant AND booth AND status = 'IN_PROGRESS'`. Idempotent; aman di-retry. Kolom baru: `last_heartbeat_at` (default `now()` saat session dibuat) dan `interrupted_at` |
+| Respons             | `200` bila tersimpan; `409` dengan status terbaru bila session sudah `COMPLETED`/`INTERRUPTED`; `404` bila tidak ditemukan |
+| Interval dan ambang | Desktop mengirim heartbeat berkala (sekitar 2–3 detik). Session dianggap terputus bila tidak ada heartbeat sekitar 10–20 detik (angka final belum ditetapkan) |
+| Penanda terputus    | Job sweeper di server mengubah session `IN_PROGRESS` yang heartbeat-nya basi menjadi `INTERRUPTED` |
+| Server bermasalah   | Sweeper menyimpan `healthySince` (waktu server terakhir mulai sehat: saat start, setelah event loop macet, atau setelah query DB gagal). Session dianggap basi bila `GREATEST(last_heartbeat_at, healthySince) < now() - ambang`, sehingga server yang mati atau DB yang putus tidak menghasilkan `INTERRUPTED` palsu |
+| Sifat `INTERRUPTED` | **Final.** Tidak bisa berubah menjadi `COMPLETED`; heartbeat dan `complete` berikutnya dijawab `409` |
+| Kompensasi          | Dalam transaction yang sama dengan perubahan status, sistem membuat voucher `SINGLE`, `voucherType = SYSTEM_ERROR`, diskon 100%, `quota = 1`, ditautkan ke session (kolom unik, misalnya `vouchers.source_session_id`) agar satu session hanya mendapat satu voucher |
+| Penyerahan kode     | Operator melihat kode dari dashboard (misalnya daftar session `INTERRUPTED`) lalu memberikannya ke pelanggan. Kode tidak ditampilkan di layar booth |
+| Penukaran           | Pelanggan memakai kode di `POST /payment` seperti voucher biasa; total Rp0 langsung `PAID` tanpa Midtrans |
+
+Perilaku desktop yang direncanakan:
+
+| Hasil heartbeat                    | Arti                                  | Tindakan desktop                                                                 |
+| ---------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------- |
+| `200`                              | Normal                                | Lanjut                                                                           |
+| Timeout, jaringan putus, `5xx`     | Server atau jaringan bermasalah       | Sesi foto **tetap berjalan**; simpan `stage` terakhir dan terus coba lagi        |
+| `409` dengan status `INTERRUPTED`  | Server sudah menutup session          | Hentikan sesi, tampilkan "Sesi terputus, silakan hubungi operator"               |
+
+Keputusan yang masih terbuka: apakah voucher kompensasi dibatasi ke product yang sama (voucher belum punya kolom product), booth mana saja yang boleh menukarnya, dan berapa lama masa berlakunya. Kasus payment `PAID` yang booth-nya mati **sebelum** `POST /session/:id` terkirim tidak tertangkap heartbeat dan perlu pengecekan terpisah.
 
 ## 8. Alur pengujian manual di Postman
 
@@ -688,10 +761,11 @@ Rencana yang sudah dibahas (belum diimplementasikan):
 2. Kirim `POST /desk/install` dengan user token, header `X-DEVICE-ID`, dan body `{ "locationId", "boothId" }`. Simpan `data.encryptedTokenDevice` sebagai device token, lalu pastikan setiap product di `data.products` memiliki array `frames`. Cek token dengan `GET /private/desk`.
 3. Dengan device token + `X-DEVICE-ID` yang sama, panggil `GET /desk/sync`. Respons pertama setelah ada perubahan frame berisi array; panggilan berikutnya `null`.
 4. Dengan device token + `X-DEVICE-ID`, kirim `POST /payment` dengan header `Idempotency-Key` (UUID baru) dan body `{ "productId" }` (tambah `voucherCode` bila menguji voucher; tanpa `frameId`). Kirim ulang request yang sama untuk memastikan payment yang sama dikembalikan. Untuk voucher `BULK`, pakai salah satu kode dari CSV, lalu pastikan kode yang sama ditolak `404` pada payment berikutnya.
-5. Bayar melalui QRIS simulator Midtrans sandbox memakai `qrString`, lalu panggil `GET /payment/:id/status` sampai `paymentStatus` menjadi `PAID`.
-6. (Saat ini belum bisa diuji; lihat catatan di [Session](#6-session).) Kirim `POST /session/{paymentId}` dengan header `Idempotency-Key` (UUID baru) dan body `{ "consentPublish": false }`. Kirim ulang request yang sama untuk memastikan session yang sama dikembalikan. Simpan `data.id`.
-7. Kirim `PATCH /session/{sessionId}/complete` dengan body `form-data`: `photos` (ulangi key 3 kali atau lebih), `framed`, `gif` (boleh MP4), dan `livePhoto`. Simpan `data.url`; token di dalamnya hanya muncul sekali. Request kedua harus dijawab `409 Session already finished`.
-8. Ambil `data.url` dari langkah sebelumnya dan lanjutkan pengujian halaman download di [API-public.md](API-public.md#alur-pengujian-manual).
+5. Uji pembatalan: buat payment baru, lalu kirim `POST /payment/:id/cancel`. Pastikan `GET /payment/:id/status` menjadi `CANCELLED`, kuota voucher kembali, dan request cancel kedua tetap sukses.
+6. Buat payment lagi, bayar melalui QRIS simulator Midtrans sandbox memakai `qrString`, lalu panggil `GET /payment/:id/status` sampai `paymentStatus` menjadi `PAID`.
+7. (Jalankan migration status session terlebih dahulu; lihat catatan di [Session](#6-session).) Kirim `POST /session/{paymentId}` dengan header `Idempotency-Key` (UUID baru) dan body `{ "consentPublish": false, "frameId": "<frame dari products[].frames product yang dibayar>", "paymentId": "<paymentId>" }`. Sebelumnya, uji dulu `frameId` dari product lain (harus `404 Frame not available for this product`), karena setelah session terbentuk request berikutnya hanya mengembalikan session yang ada. Pastikan `data.layoutMappingJson` berisi slot frame yang dipilih. Kirim ulang request yang sama untuk memastikan session yang sama dikembalikan. Simpan `data.id`.
+8. Kirim `PATCH /session/{sessionId}/complete` dengan body `form-data`: `photos` (ulangi key 3 kali atau lebih), `framed`, `gif` (boleh MP4), dan `livePhoto`. Simpan `data.url`; token di dalamnya hanya muncul sekali. Request kedua harus dijawab `409 Session already Completed`.
+9. Ambil `data.url` dari langkah sebelumnya dan lanjutkan pengujian halaman download di [API-public.md](API-public.md#alur-pengujian-manual).
 
 ## 9. Batasan implementasi
 
@@ -705,27 +779,28 @@ Rencana yang sudah dibahas (belum diimplementasikan):
 | Sync frame: cakupan  | Flag menyala saat create frame, PATCH frame (field apa pun), dan PATCH product dengan `boothIds`/`isActive`. Product dan voucher belum punya endpoint sync |
 | Sync frame: query tambahan | Service masih mencari booth sebelum sync, padahal guard sudah memeriksanya; satu query tambahan per polling |
 | Payment: QR          | `qrString` berisi URL gambar dari `actions` Midtrans. Jika jawaban Midtrans tidak menyertakan `actions` (kemungkinan pada Status API saat recovery), `qrString` tersimpan `null` sehingga retry terus mendapat `503` sampai QR kedaluwarsa                                                               |
-| Payment: payment macet | Belum ada endpoint pembatalan maupun job rekonsiliasi. Payment `PENDING` yang ditinggalkan saat Midtrans tidak bisa dihubungi tetap menahan kuota voucher sampai webhook Midtrans datang                                                                                                                  |
-| Payment: huruf besar/kecil voucher | `findVoucher` membandingkan `voucher_code` dan kode anak `BULK` apa adanya, sedangkan DTO selalu mengirim huruf besar. Voucher atau prefix yang tersimpan dengan huruf kecil (DTO create voucher belum meng-uppercase) tidak pernah cocok, dan index `UPPER(voucher_code)` tidak terpakai |
-| Payment: voucher `BULK` gagal bayar | Saat payment menjadi `FAILED`/`EXPIRED`, hanya `usedCount` voucher induk yang dikurangi. `quota` kode anak di `voucherChildren` tidak dikembalikan, sehingga kode tersebut hangus walaupun pembayaran gagal |
-| Payment: voucher tanpa `mode` | Voucher lama dengan `mode = null` tidak cocok dengan aturan `SINGLE` maupun `BULK` sehingga selalu ditolak `404` |
-| Cek voucher          | `POST /voucher/validate` tidak memeriksa `mode` dan tidak mencari kode anak `BULK`: kode anak dijawab `404`, sedangkan prefix `BULK` dijawab valid |
+| Payment: payment macet | Belum ada job rekonsiliasi. Payment `PENDING` yang ditinggalkan tanpa `POST /payment/:id/cancel` (misalnya booth mati) tetap menahan kuota voucher sampai webhook Midtrans datang |
+| Payment: batal tapi tetap dibayar | Jika Midtrans menolak pembatalan karena alasan selain sudah dibayar, backend tetap menandai payment `CANCELLED`. Jika pelanggan ternyata masih bisa membayar QR tersebut, webhook `settlement` untuk payment `CANCELLED` tidak mengubah apa pun (hanya `PENDING` yang diproses): uang masuk tanpa session. Perlu review manual |
+| Payment: respons cancel | `POST /payment/:id/cancel` tidak mengembalikan `data`, sehingga desktop tidak tahu hasil akhirnya `CANCELLED` atau `EXPIRED` tanpa memanggil status. Status HTTP-nya `201` karena memakai `POST` tanpa `@HttpCode` |
+| Payment: urutan kode `BULK` | Pengembalian kuota lewat cancel menyusun ulang `voucherChildren` dengan `jsonb_agg` tanpa `ORDER BY`, sehingga urutan kode bisa berubah (isinya tetap sama). Pengembalian lewat webhook/polling (`markFailed`) sudah menjaga urutan |
+| Payment: huruf besar/kecil voucher | Create voucher sekarang menyimpan kode dalam huruf besar. Voucher atau prefix lama yang tersimpan dengan huruf kecil tetap tidak pernah cocok, karena pencarian membandingkan `voucher_code` apa adanya dengan kode huruf besar; perlu di-update manual |
+| Payment: voucher tanpa `mode` | Voucher lama dengan `mode = null` tidak cocok dengan aturan `SINGLE` maupun `BULK` sehingga selalu ditolak `404` (juga di cek voucher) |
 | Payment: data lama voucher | Migration `puzzling_big_bertha` menambah kembali `voucher_id` tanpa backfill. Payment yang dibuat sebelumnya punya `voucher_id = null`, dan `voucher_code`-nya bisa berisi UUID dari migration rename sebelumnya |
 | Payment: constraint | `payment_status`, `sub_total`, `total_amount`, `currency`, dan `idempotency_key` masih nullable tanpa check constraint. Belum ada index `(booth_id, created_at)`, `(tenant_id, created_at)`, maupun `voucher_id` |
 | Payment: hapus data induk | Foreign key booth, product, dan voucher memakai `ON DELETE RESTRICT`. Hard delete data yang sudah dipakai payment ditolak database (`23503`); gunakan `isActive = false` |
 | Payment: idempotency | Kolom `idempotency_key` unik global, sedangkan lookup per tenant + booth. Key yang sama dari booth lain menghasilkan `500`, bukan replay atau `409`                                                                                                                                                        |
 | Payment: webhook     | Webhook belum memakai logika status bersama dengan polling/retry: `settlement` untuk payment yang sudah `FAILED`/`EXPIRED` tidak dicatat sebagai kasus review manual, dan nominal tidak cocok menghasilkan `400`                                                                                          |
-| Payment: endpoint status | Message sukses masih `Test get status`, belum ada `Cache-Control: no-store` maupun rate limit per device                                                                                                                                                    |
+| Payment: endpoint status | Belum ada `Cache-Control: no-store` maupun rate limit per device |
 | Payment: konfigurasi | Server key selalu dibaca dari `SERVER_KEY_SANDBOX`, termasuk ketika `MIDTRANS_IS_PRODUCTION=true`                                                                                                                                                                                                          |
 | Payment → session    | Status `PAID` tidak otomatis membuat session; desktop harus memanggil `POST /session/:paymentId`. Alur order/session pada `docs/payment-session-recovery-flow.md` (tabel order, rekonsiliasi, recovery) belum diimplementasikan                                                                            |
-| Session: pemilihan frame | `frame_id` sudah dihapus dari payment, tetapi session belum menerima `frameId` dari body dan repository masih membaca `payments.frameId`. `POST /session/:id` tidak dapat dipakai sampai perpindahan ini selesai |
-| Session: validasi body | Controller mengimpor `SessionDto` sebagai `type`, sehingga class-nya hilang saat runtime dan `ValidationPipe` tidak memvalidasi body `POST /session/:id`. `consentPublish` yang tidak dikirim atau bukan boolean tidak ditolak; nilai yang hilang tersimpan sebagai `null` dan diperlakukan seperti `false` (`private/`) |
+| Session: migration status | Schema memakai enum `IN_PROGRESS`/`COMPLETED`/`INTERRUPTED` dan kolom `stage`, tetapi migration-nya belum dibuat. Database lama masih `varchar` dengan constraint `STARTED`/`FINISHED`, jadi migration perlu mengubah data lama (`STARTED` → `IN_PROGRESS`, `FINISHED` → `COMPLETED`) sebelum constraint baru dipasang. Nama tipe enum di Postgres juga sangat umum (`status`, `stage`) dan bisa bentrok dengan enum lain. Selama belum di-migrate, pengecekan "booth sedang dipakai" di dashboard juga tidak mengenali session `STARTED` |
+| Session: `paymentId` di body | `SessionDto` mewajibkan `paymentId`, padahal service memakai `:id`. Desktop harus mengirim ID payment dua kali; nilai di body tidak dicek kecocokannya |
 | Session: `livePhoto` | Pipe tidak mewajibkan `livePhoto` dan tidak memvalidasi tipe/ukurannya (aturan masih dikomentari), tetapi `updateSession` langsung membaca `files.livePhoto[0]`. Tanpa field itu `PATCH /session/:id/complete` gagal dengan `500` setelah validasi lolos, sebelum ada file yang diunggah; field ini praktis wajib                |
 | Session: `DOWNLOAD_PAGE_URL` | URL QR disusun `${DOWNLOAD_PAGE_URL}s/${token}` tanpa menambahkan `/`. Jika variabel tidak diakhiri `/`, hasilnya menjadi `https://host` + `s/token` tanpa pemisah                                                                                                                                  |
 | Session: `previewUrl` | `StorageService.getUrl(key)` saat ini mengembalikan key R2 apa adanya, bukan URL. Akibatnya `previewUrl` di `GET /public/sessions/:token` tidak dapat dibuka browser. Presigned URL pratinjau (`previewUrl()` di `StorageService`) tidak dipakai oleh endpoint ini                                         |
 | Session: respons POST | `POST /session/:id` mengembalikan seluruh baris session, termasuk `idempotencyKey` dan, untuk replay session yang sudah selesai, `downloadTokenHash`. Hash tidak dapat dipakai sebagai token, tetapi tidak perlu diekspos                                                                                    |
 | Session: QR hilang   | Token hanya ada di respons `PATCH .../complete` dan database hanya menyimpan hash-nya. Belum ada endpoint untuk membuat ulang QR; jika respons hilang, `PATCH` kedua dijawab `409` tanpa URL                                                                                                                |
-| Session: payment Rp0 | `POST /session/:id` selalu memanggil Status API Midtrans dengan `midtransOrderId`. Payment Rp0 (voucher 100%) tidak pernah dikirim ke Midtrans, sehingga pembuatan session untuk payment seperti itu belum ditangani dan kemungkinan gagal (belum diuji)                                                       |
-| Session: session tertinggal | Belum ada endpoint atau job untuk menutup/membatalkan session yang berhenti di `STARTED`. Satu payment tetap hanya bisa punya satu session                                                                                                                                                      |
+| Session: session tertinggal | Belum ada job yang menandai session `IN_PROGRESS` yang ditinggalkan menjadi `INTERRUPTED`, dan belum ada voucher kompensasi (lihat rancangan di [Heartbeat](#7-heartbeat-belum-selesai)). Satu payment tetap hanya bisa punya satu session |
+| Session: `complete` untuk `INTERRUPTED` | Pengecekan awal hanya menolak `COMPLETED`. Session `INTERRUPTED` baru ditolak setelah semua file terunggah ke R2, dan file itu tidak dihapus karena jalur `409` sengaja tidak membersihkan file |
 | Session: retensi R2  | Penghapusan file `private/` setelah 7 hari bergantung pada lifecycle rule bucket yang dikonfigurasi manual. Kode tidak menghapus file kedaluwarsa, dan `expiresAt` dihitung dari pembuatan session, bukan dari penyelesaian                                                                                  |
-| Heartbeat            | Endpoint belum menyimpan data, body tidak divalidasi, dan path masih bernama `hearbeat`. Belum ada `GET /session/active` untuk recovery setelah crash |
+| Heartbeat            | Endpoint belum menyimpan `stage` maupun waktu heartbeat, body divalidasi dengan `SessionDto` (bukan `CreateActivityDto`), dan path masih bernama `hearbeat`. Belum ada sweeper, kolom `last_heartbeat_at`, maupun endpoint dashboard untuk melihat session `INTERRUPTED` beserta kode voucher kompensasinya |

@@ -1,6 +1,6 @@
 # Snapoose Pro — API Halaman Download (Publik)
 
-Endpoint untuk halaman web yang dibuka pelanggan setelah memindai QR di booth (SvelteKit). Diperbarui pada **30 November 2026**.
+Endpoint untuk halaman web yang dibuka pelanggan setelah memindai QR di booth (SvelteKit). Diperbarui pada **17 Desember 2026**.
 
 Aturan umum (base URL, format respons, format error) ada di [API.md](API.md). URL QR dibuat oleh `PATCH /session/:id/complete` di [API-desktop.md](API-desktop.md#selesaikan-session--patch-sessionidcomplete).
 
@@ -10,7 +10,7 @@ Sebuah token dianggap valid jika:
 
 - formatnya tepat 43 karakter `A-Z a-z 0-9 - _`,
 - hash SHA-256-nya cocok dengan `downloadTokenHash` sebuah session,
-- `status = 'FINISHED'`, dan
+- `status = 'COMPLETED'`, dan
 - `expiresAt` bernilai `null` atau belum terlewat.
 
 Selain itu, kedua endpoint menjawab `404`. Kasus token salah, session belum selesai, dan session kedaluwarsa sengaja tidak dibedakan.

@@ -1,6 +1,6 @@
 # Snapoose Pro — API Web Dashboard
 
-Endpoint untuk web dashboard admin (Next.js): autentikasi, tenant, location, booth, frame, product, dan voucher. Diperbarui pada **12 Desember 2026**.
+Endpoint untuk web dashboard admin (Next.js): autentikasi, tenant, location, booth, frame, product, dan voucher. Diperbarui pada **17 Desember 2026**.
 
 Aturan umum (base URL, format respons, format error, validasi) ada di [API.md](API.md). Endpoint desktop ada di [API-desktop.md](API-desktop.md); halaman download pelanggan ada di [API-public.md](API-public.md).
 
@@ -49,11 +49,11 @@ Semua endpoint di file ini memakai **user token** (hasil login), kecuali yang di
 | PATCH  | `/product/:id`         | Token  | 200    | Product status updated successfully      | Record product                                           |
 | POST   | `/voucher`             | Token  | 201    | Voucher created successfully             | `SINGLE`: record voucher. `BULK`: file CSV (bukan JSON)  |
 | GET    | `/voucher`             | Token  | 200    | Vouchers retrieved successfully          | `{ items, meta }` voucher                                |
-| PATCH  | `/voucher/:id/status`  | Token  | 200    | Voucher status updated successfully      | Tidak ada                                                |
+| PATCH  | `/voucher/:id`         | Token  | 200    | Voucher updated successfully             | Record voucher                                           |
 
-Endpoint lama `PATCH /location/:id/status`, `/booth/:id/status`, `/frame/:id/status`, dan `/product/:id/status` **sudah dihapus** dan sekarang menghasilkan `404`. Status diubah melalui field `isActive` pada endpoint PATCH yang baru. Voucher masih memakai `PATCH /voucher/:id/status`.
+Endpoint lama `PATCH /location/:id/status`, `/booth/:id/status`, `/frame/:id/status`, `/product/:id/status`, dan **`/voucher/:id/status`** sudah dihapus dan sekarang menghasilkan `404`. Status diubah melalui field `isActive` pada endpoint PATCH yang baru.
 
-`PUT /voucher/:id` **belum tersedia**; adanya `UpdateVoucherDto` tidak berarti endpoint tersebut aktif. `/location/options` sudah diganti menjadi `/location/dropdown`. Tidak ada `/booth/dropdown`; gunakan `GET /booth` dengan filter location.
+`PUT /voucher/:id` **tidak tersedia**; perubahan voucher memakai `PATCH /voucher/:id`. `/location/options` sudah diganti menjadi `/location/dropdown`. Tidak ada `/booth/dropdown`; gunakan `GET /booth` dengan filter location.
 
 Khusus pembuatan lokasi, `data` saat ini berisi hasil query insert PostgreSQL (`QueryResult`), **belum berupa record**. Jangan mengasumsikan ada `data.id` pada respons tersebut.
 
@@ -353,7 +353,7 @@ Respons: `200`, message `Booth status updated successfully`, tanpa `data`.
 
 **Memindahkan booth ke lokasi lain** (`locationId` berbeda dari yang tersimpan) menjalankan pengecekan tambahan dalam satu transaction dengan baris booth dikunci (`SELECT ... FOR UPDATE`):
 
-1. Booth tidak boleh sedang dipakai. Booth dianggap sibuk jika dalam 30 menit terakhir ada payment `PENDING`, payment `PAID` yang belum memiliki session, atau session berstatus `STARTED`.
+1. Booth tidak boleh sedang dipakai. Booth dianggap sibuk jika dalam 30 menit terakhir ada payment `PENDING`, payment `PAID` yang belum memiliki session, atau session berstatus `IN_PROGRESS`.
 2. Lokasi tujuan harus ada, aktif, dan milik tenant.
 3. `serialNumber` dan `deviceTokenId` booth dikosongkan. Device token desktop lama langsung tidak berlaku (`401`), sehingga desktop harus menjalankan instalasi ulang (`POST /desk/install`) dengan lokasi baru.
 
@@ -382,7 +382,7 @@ Frame tersedia di sebuah booth jika frame tersebut aktif **dan** terhubung ke mi
 
 - Saat membuat atau mengubah frame, kirim `productIds`, bukan `boothIds`. Field `boothIds` ditolak `400`.
 - Menonaktifkan product atau melepas product dari booth membuat frame yang hanya terhubung ke product tersebut ikut hilang dari booth.
-- Desktop menampilkan frame per product dari respons install (`products[].frames`). Frame **tidak lagi dipilih saat payment**; `frameId` sudah dihapus dari payment dan sedang dipindah ke session (lihat [API-desktop.md](API-desktop.md#6-session)).
+- Desktop menampilkan frame per product dari respons install (`products[].frames`). Frame **tidak dipilih saat payment**, melainkan dikirim sebagai `frameId` di `POST /session/:id`. Backend menolak frame yang nonaktif, di luar periode berlaku, atau tidak terhubung ke product yang dibayar (lihat [API-desktop.md](API-desktop.md#mulai-session--post-sessionid)).
 
 ### Format slot
 
@@ -438,7 +438,7 @@ Isi value `productIds` dan `slots` sebagai teks JSON array, **tanpa membungkus s
 ["7a889cf4-68b5-4df9-a7e7-10aeb9638496"]
 ```
 
-**Catatan `captureCount`:** field ini wajib dan disimpan di kolom `capture_count` (default database `1`). DTO memakai `@IsInt()` **tanpa transform angka**, padahal semua field form-data terkirim sebagai string. Akibatnya nilai `"4"` saat ini selalu ditolak `400 Capture count must be an integer` / `Capture count must be at least 1`, sehingga **create frame dan create custom frame belum bisa dipakai** sampai DTO menambahkan `@Transform(toNumber)`. Backend juga belum membandingkan `captureCount` dengan jumlah slot atau `photoIndex`.
+**Catatan `captureCount`:** field ini wajib dan disimpan di kolom `capture_count` (default database `1`). Field form-data selalu terkirim sebagai string; DTO mengubah teks angka seperti `"4"` menjadi number sebelum validasi, jadi cukup kirim `captureCount=4`. Teks yang bukan angka bulat (misalnya `"dua"` atau `"2.5"`) ditolak `400 Capture count must be an integer`. Backend belum membandingkan `captureCount` dengan jumlah slot atau `photoIndex`.
 
 Ganti UUID contoh dengan product yang benar-benar ada pada tenant (ambil dari `GET /product`). JSON tidak valid menghasilkan `400 Product IDs must be a valid JSON array`. Repository memeriksa keberadaan dan kepemilikan product, tetapi tidak mewajibkan product aktif. Frame baru memiliki `isActive: true`.
 
@@ -802,9 +802,9 @@ Memerlukan token, body JSON. Ada dua mode:
 | Field             | Tipe     | Validasi                                                                  |
 | ----------------- | -------- | ------------------------------------------------------------------------- |
 | `mode`            | string   | `SINGLE` atau `BULK`                                                      |
-| `voucherCode`     | string   | `SINGLE`: kode voucher. `BULK`: prefix, hanya huruf `A-Z`/`a-z`, maksimal 50 karakter. Lihat catatan validasi di bawah |
+| `voucherCode`     | string   | Wajib di kedua mode. Di-trim lalu **diubah ke huruf besar**; hanya `A-Z a-z 0-9 _ -`, maksimal 50 karakter. `SINGLE`: kode voucher. `BULK`: prefix, hanya huruf, 1–44 karakter (6 karakter acak ditambahkan di belakangnya) |
 | `discountPercent` | number   | 1–100; maksimal 2 angka desimal                                           |
-| `quota`           | integer  | 0–2147483647; wajib. `SINGLE`: batas total pemakaian. `BULK`: jumlah kode yang dibuat |
+| `quota`           | integer  | 0–2147483647; wajib. `SINGLE`: batas total pemakaian. `BULK`: jumlah kode yang dibuat, **maksimal 10000** |
 | `boothIds`        | string[] | Minimal 1 UUID v4, tidak boleh duplikat; booth harus ada dan milik tenant |
 | `voucherType`     | string   | `EVENT`, `SYSTEM_ERROR`, atau `MIDTRANS_ERROR`                            |
 | `validFrom`       | string   | Tanggal ISO 8601 valid                                                    |
@@ -905,9 +905,20 @@ Jika request gagal, body error JSON tersimpan ke file bernama `voucher` (diambil
 
 #### Aturan kode dan error
 
-Kode voucher (`SINGLE`) atau prefix (`BULK`) unik per tenant tanpa membedakan huruf besar/kecil. Duplikat menghasilkan `409 Voucher code already exists`. Kode `SINGLE` diketik pelanggan di desktop (`voucherCode` pada `POST /payment`); untuk `BULK`, pelanggan mengetik salah satu kode di CSV, bukan prefix-nya. Desktop hanya menerima `A-Z 0-9 _ -` dengan panjang 3–50 dan selalu mengirimnya dalam huruf besar, jadi **buat kode dan prefix dalam huruf besar**. Prefix huruf kecil menghasilkan kode huruf kecil yang tidak akan pernah cocok saat payment.
+Kode voucher (`SINGLE`) atau prefix (`BULK`) unik per tenant tanpa membedakan huruf besar/kecil. Duplikat menghasilkan `409 Voucher code already exists`. Kode `SINGLE` diketik pelanggan di desktop (`voucherCode` pada `POST /payment`); untuk `BULK`, pelanggan mengetik salah satu kode di CSV, bukan prefix-nya. Backend selalu menyimpan kode dalam huruf besar, jadi `welcome10` disimpan sebagai `WELCOME10` dan prefix `promo` menghasilkan kode seperti `PROMOV3RXSJ`.
 
-**Catatan validasi `voucherCode`:** `@ValidateIf(mode === 'BULK')` pada field ini membuat **semua** validator `voucherCode` (`IsString`, `IsNotEmpty`, `MaxLength`, `Matches`) hanya berjalan untuk mode `BULK`. Pada mode `SINGLE`, `voucherCode` saat ini tidak divalidasi sama sekali: kode kosong, kode dengan spasi, atau field yang tidak dikirim lolos DTO dan baru gagal di database. Frontend perlu memvalidasi sendiri sampai DTO diperbaiki.
+Desktop hanya menerima kode dengan panjang **3–50** karakter, sedangkan create voucher `SINGLE` belum membatasi panjang minimum. Kode `SINGLE` dengan 1–2 karakter bisa dibuat tetapi tidak akan pernah bisa dipakai pelanggan; frontend sebaiknya mewajibkan minimal 3 karakter.
+
+Error validasi kode:
+
+| Status | Message                                                                        | Penyebab                                                  |
+| ------ | ------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| 400    | `Voucher code can only contain letters, numbers, underscores, and hyphens`     | Ada karakter lain, misalnya spasi                         |
+| 400    | `Voucher code is required` / `Voucher code must not exceed 50 characters`      | Kosong atau terlalu panjang                               |
+| 400    | `Voucher prefix for bulk mode must be 1-44 alphabetic characters`              | `BULK` dengan angka, `_`, `-`, atau lebih dari 44 karakter |
+| 400    | `Bulk quota must not exceed 10000`                                             | `BULK` dengan `quota` > 10000                             |
+
+Kode acak `BULK` memakai karakter `A-Z 0-9` secara merata. Keunikannya dijamin di dalam satu voucher, tetapi belum dicek terhadap kode voucher lain di tenant (peluang bentrok sangat kecil).
 
 Relasi booth disimpan ke `voucher_booths`. Booth nonaktif masih boleh dipilih. Booth tidak ditemukan atau milik tenant lain menghasilkan `404 Booth not found`. Voucher dan relasinya berada dalam satu transaction. Pemetaan error database masih luas: semua `23505` menjadi pesan duplikat kode voucher dan semua `23503` menjadi pesan booth tidak ditemukan, tanpa memeriksa nama constraint. Walaupun schema mendukung `quota: null` untuk kuota tidak terbatas, DTO create belum menerima null.
 
@@ -948,11 +959,46 @@ Jangan mengandalkan pencarian, rentang kuota total, atau sorting pilihan user da
 
 Setiap item berisi `id`, `tenantId`, `code`, `voucherCode`, `mode`, `voucherType`, `discountPercent`, `quota`, `usedCount`, `isActive`, `voucherChildren`, `imageJustification`, `validFrom`, `validUntil`, `createdBy`, `updatedBy`, `createdAt`, dan `updatedAt`. Untuk `BULK`, `voucherChildren` berisi array `{ voucherCode, quota }` seluruh kode beserta sisa kuotanya (`0` = sudah dipakai); untuk `SINGLE` nilainya `null`. Daftar ini bisa sangat besar untuk voucher `BULK` dengan kuota tinggi. Voucher lama yang dibuat sebelum kolom `mode` ada dapat memiliki `mode: null`. `discountPercent` berupa number. `remaining` hanya dipakai menghitung filter dan tidak ditambahkan ke respons. Quota, tanggal, serta audit user pada data tersimpan dapat null sesuai schema. Respons belum menyertakan `boothIds` atau `validAtBooths`. GET voucher belum menerima filter `boothIds` atau `locationIds`.
 
-### Ubah status voucher — `PATCH /voucher/:id/status`
+### Ubah voucher — `PATCH /voucher/:id`
 
-Memerlukan token. Body JSON `{ "isActive": true }` atau `{ "isActive": false }`.
+Memerlukan token, body JSON. Menggantikan `PATCH /voucher/:id/status` yang sudah dihapus. Semua field opsional; kirim hanya yang ingin diubah.
 
-Respons: `200`, message `Voucher status updated successfully`, tanpa `data`. Voucher tidak ditemukan pada tenant menghasilkan `404 Voucher not found`. Aktivasi hanya mengubah flag dan audit; tidak mengecek kuota atau periode berlaku, tidak meredeem voucher, dan tidak mengubah `usedCount`.
+| Field        | Tipe     | Validasi / perilaku                                                                                  |
+| ------------ | -------- | ---------------------------------------------------------------------------------------------------- |
+| `isActive`   | boolean  | `true`/`false`. Hanya mengubah flag; tidak mengecek kuota atau periode, dan tidak mengubah `usedCount` |
+| `quota`      | integer  | 0–2147483647. Lihat catatan di bawah                                                                 |
+| `validUntil` | string   | Tanggal ISO 8601 valid. Disimpan **apa adanya** (tidak diubah ke 23:00 WIB seperti saat create)      |
+| `boothIds`   | string[] | Minimal 1 UUID v4, tidak boleh duplikat; semua booth harus ada dan milik tenant. **Saat ini hanya divalidasi, belum disimpan** |
+
+Field lain (`voucherCode`, `mode`, `discountPercent`, `validFrom`, `voucherType`, `usedCount`, dan lainnya) ditolak `400 property ... should not exist`. Body kosong `{}` diterima dan hanya memperbarui `updatedAt`/`updatedBy`.
+
+```json
+{ "isActive": false }
+```
+
+```json
+{
+  "quota": 150,
+  "validUntil": "2027-01-31T16:00:00.000Z",
+  "boothIds": ["f9aef8b8-0e38-4c7a-9d83-d55ff2940ee7"]
+}
+```
+
+Respons: `200`, message `Voucher updated successfully`, `data` berisi record voucher setelah diubah (bentuk sama seperti item [`GET /voucher`](#daftar-voucher--get-voucher), termasuk `voucherChildren`).
+
+| Status | Message                                                                 | Penyebab                                                          |
+| ------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 400    | Array pesan validasi                                                    | Tipe field salah, atau ada field yang tidak diizinkan             |
+| 400    | `One or more booths were not found or do not belong to this tenant`     | Ada `boothIds` yang tidak ada atau milik tenant lain              |
+| 404    | `Voucher not found`                                                     | Voucher tidak ada pada tenant token                               |
+| 500    | Internal server error                                                   | `quota` lebih kecil dari `usedCount` (melanggar constraint database `vouchers_used_within_quota`; belum dipetakan ke `400`) |
+
+Catatan perilaku saat ini:
+
+- **`boothIds` belum disimpan.** Daftar booth hanya dicek keberadaannya; tabel `voucher_booths` tidak diubah. Untuk saat ini, booth voucher tidak bisa diganti setelah dibuat.
+- **`validUntil`** tidak dibandingkan dengan `validFrom`, sehingga tanggal akhir sebelum tanggal mulai bisa tersimpan. Kirim nilai yang sudah 23:00 WIB (`T16:00:00.000Z`) agar konsisten dengan create.
+- **`quota` pada `BULK`** hanya mengubah angka kuota total. Kode di `voucherChildren` tidak ditambah atau dikurangi, sehingga jumlah kode yang bisa dipakai tetap sama dengan saat dibuat. Sebaiknya jangan ubah `quota` voucher `BULK`.
+- Perubahan voucher tidak menyalakan flag sync; desktop membaca voucher langsung saat `POST /voucher/validate` dan `POST /payment`, jadi perubahan langsung berlaku.
 
 
 ## 11. Format query array
@@ -987,9 +1033,9 @@ Product dan voucher memakai body JSON. Create frame memakai form-data karena ada
 4. Buat lokasi, ambil ID melalui `GET /location`, lalu aktifkan dengan `PATCH /location/:id` body `{ "isActive": true }`.
 5. Gunakan ID dari `GET /location/dropdown` untuk membuat booth. Ambil ID booth melalui `GET /booth?locationIds=...`; hasilnya ada di `data.items`. Aktifkan booth bila diperlukan.
 6. Buat product dengan `boothIds` berupa array JSON, lalu ambil ID-nya melalui `GET /product`.
-7. Upload frame biasa atau custom frame melalui form-data dengan `captureCount`, `productIds`, dan `slots` sebagai teks (lihat catatan `captureCount`), lalu cek hasil melalui `GET /frame` atau `GET /frame/custom-frame`.
+7. Upload frame biasa atau custom frame melalui form-data dengan `captureCount`, `productIds`, dan `slots` sebagai teks, lalu cek hasil melalui `GET /frame` atau `GET /frame/custom-frame`.
 8. Uji `PATCH /frame/:id` dengan body JSON, misalnya ubah `name` atau `slots`. Uji juga `PATCH /product/:id`, `PATCH /booth/:id`, dan `PATCH /location/:id` dengan field yang berbeda-beda.
-9. Buat voucher `SINGLE` dengan `boothIds` dan pastikan respons JSON berisi record. Lalu buat voucher `BULK` dan pastikan respons berupa file CSV berisi `quota` baris kode. Voucher baru langsung aktif; uji `PATCH /voucher/:id/status` untuk menonaktifkannya.
+9. Buat voucher `SINGLE` dengan `boothIds` dan pastikan respons JSON berisi record. Lalu buat voucher `BULK` dan pastikan respons berupa file CSV berisi `quota` baris kode. Uji juga `voucherCode` huruf kecil (harus tersimpan huruf besar) dan prefix `BULK` berisi angka (harus `400`). Voucher baru langsung aktif; uji `PATCH /voucher/:id` dengan `{ "isActive": false }` untuk menonaktifkannya, lalu dengan `quota` atau `validUntil`.
 10. Uji alur filter location → booth → product melalui GET. Kirim hanya parameter yang didukung DTO; reset `page` menjadi `1` ketika filter diterapkan.
 
 
@@ -1000,11 +1046,14 @@ Pengujian desktop (install, payment, session) ada di [API-desktop.md](API-deskto
 | Bagian               | Kondisi saat ini dan dampaknya |
 | -------------------- | ------------------------------ |
 | PATCH frame: slot    | Jumlah slot belum dikunci, `photoIndex` belum dicek unik dan berurutan, dan rotasi diabaikan saat cek batas canvas |
-| Frame: `captureCount` | Field form-data selalu string, sedangkan DTO memakai `@IsInt()` tanpa `@Transform(toNumber)`. `POST /frame` dan `POST /frame/custom-frame` saat ini selalu `400`. Nilainya juga belum dibandingkan dengan jumlah slot / `photoIndex` |
-| Voucher: validasi `voucherCode` | `@ValidateIf` untuk mode `BULK` mematikan seluruh validasi `voucherCode` pada mode `SINGLE` |
-| Voucher BULK: kode acak | Kode dibuat dengan `bytes[i] & 31`, sehingga hanya memakai 32 karakter pertama (`A-Z` dan `0-5`); angka `6-9` tidak pernah muncul. Keunikan kode hanya dijamin di dalam satu voucher, belum terhadap voucher lain di tenant |
+| Frame: `captureCount` | Nilainya belum dibandingkan dengan jumlah slot / `photoIndex` |
+| Voucher: panjang kode `SINGLE` | Create tidak membatasi panjang minimum, sedangkan desktop hanya menerima 3–50 karakter |
+| Voucher BULK: keunikan kode | Kode acak dijamin unik di dalam satu voucher, tetapi belum dicek terhadap voucher lain di tenant |
 | Voucher BULK: CSV    | File hanya bisa diunduh sekali dari respons create; belum ada endpoint unduh ulang. CORS belum meng-expose `Content-Disposition` |
-| Voucher BULK: kuota dikembalikan | Payment `FAILED`/`EXPIRED` hanya mengurangi `usedCount` voucher induk; `quota` kode anak di `voucherChildren` **tidak** dikembalikan, sehingga kode tersebut hangus |
+| PATCH voucher: `boothIds` | Booth hanya divalidasi, tidak disimpan ke `voucher_booths` |
+| PATCH voucher: `quota` | `quota` < `usedCount` menghasilkan `500` (constraint database). Pada `BULK`, `quota` tidak menyesuaikan `voucherChildren` |
+| PATCH voucher: `validUntil` | Tidak diubah ke 23:00 WIB dan tidak dibandingkan dengan `validFrom` |
+| PATCH voucher: pesan error | Jika voucher hilang di antara pengecekan dan update, pesan yang muncul `Product not found` (salah salin) |
 | Relasi frame di respons | `GET /frame` dan `GET /frame/custom-frame` belum menyertakan product yang terhubung; belum ada `GET /frame/:id` |
 | `frameType` create   | DTO belum memakai enum dan belum menolak `CUSTOM` pada `POST /frame` |
 | Harga product        | Schema memakai `numeric(12, 2)` dengan representasi runtime string, sedangkan tipe TypeScript diberi `number` dan DTO masih membatasi input integer |
