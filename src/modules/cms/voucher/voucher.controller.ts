@@ -61,7 +61,7 @@ export class VoucherController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateVoucherDto,
   ) {
-    return await this.voucherService.patchVoucherData(
+    await this.voucherService.patchVoucherData(
       user.tenantId,
       id,
       dto,
