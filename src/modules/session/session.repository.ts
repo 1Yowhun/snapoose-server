@@ -2,7 +2,7 @@ import { ConflictException, Inject } from '@nestjs/common';
 import { DRIZZLE } from '../../shared/infra/database/drizzle.factory.js';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { payments } from '../../shared/infra/database/schema/payment.schema.js';
-import { and, asc, eq, gt, isNull, or } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, or, sql } from 'drizzle-orm';
 import {
   frames,
   productFrames,
@@ -15,6 +15,7 @@ import {
 } from '../../shared/infra/database/schema/session.schema.js';
 import { medias } from '../../shared/infra/database/schema/media.schema.js';
 import { withinPeriod } from '../../common/utils/withInPeriod.js';
+import { STAGE_ORDER, SessionStage } from '../../dto/session.dto.js';
 
 export type CreateSessionInput = Omit<
   NewSession,
@@ -38,11 +39,7 @@ export class SessionRepository {
       .select()
       .from(sessions)
       .where(
-        and(
-          eq(sessions.tenantId, tenantId),
-          eq(sessions.idempotencyKey, idempotencyKey),
-          eq(sessions.boothId, boothId),
-        ),
+        and(eq(sessions.tenantId, tenantId), eq(sessions.boothId, boothId)),
       )
       .limit(1);
 
@@ -121,7 +118,6 @@ export class SessionRepository {
     tenantId: string,
     boothId: string,
     consentPublish: boolean,
-    key: string,
     data: CreateSessionInput,
     frameId: string,
   ) {
@@ -134,7 +130,6 @@ export class SessionRepository {
       .values({
         ...data,
         frameId,
-        idempotencyKey: key,
         tenantId,
         boothId,
         consentPublish,
@@ -243,5 +238,40 @@ export class SessionRepository {
       .limit(1);
 
     return data ?? null;
+  }
+
+  async updateStage(
+    id: string,
+    tenantId: string,
+    boothId: string,
+    stage: SessionStage,
+  ) {
+    const isScanning = stage === SessionStage.SCANNING;
+    const now = new Date();
+    const [updated] = await this.db
+      .update(sessions)
+      .set({
+        stage,
+        lastHeartbeatAt: now,
+        ...(isScanning && {
+          completedAt: now,
+        }),
+      })
+      .where(
+        and(
+          eq(sessions.id, id),
+          eq(sessions.tenantId, tenantId),
+          eq(sessions.boothId, boothId),
+          eq(sessions.status, 'IN_PROGRESS'),
+          sql`CASE ${sessions.stage}
+          WHEN 'TAKING_PHOTOS' THEN 1
+          WHEN 'EDITING' THEN 2
+          WHEN 'SCANNING' THEN 3
+        END <= ${STAGE_ORDER[stage]}::int`,
+        ),
+      )
+      .returning();
+
+    return updated ?? null;
   }
 }

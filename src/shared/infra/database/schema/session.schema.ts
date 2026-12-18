@@ -86,8 +86,10 @@ export const sessions = pgTable(
     layoutMappingJson: jsonb('layout_mapping_json')
       .$type<SlotPoint[]>()
       .default([]),
-    idempotencyKey: text('idempotency_key').unique(),
     downloadTokenHash: varchar('download_token_hash', { length: 64 }).unique(),
+    lastHeartbeatAt: timestamp('last_heartbeat_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
     createdAt: timestamp('created_at', { precision: 0, withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -103,11 +105,7 @@ export const sessions = pgTable(
       'session_status_valid',
       sql`${t.status} IN ('IN_PROGRESS','COMPLETED', 'INTERRUPTED')`,
     ),
-
-    // indexing query data berdasarakan filter booth dan order by createdat asc or desc
     index('session_booth_created_idx').on(t.boothId, t.createdAt),
-
-    // bakal buat index expire_at ketika status completed dan ada time stamp berarti consentPublish false
     index('session_expires_idx')
       .on(t.expiresAt)
       .where(sql`${t.status} = 'COMPLETED' AND ${t.expiresAt} IS NOT NULL`),

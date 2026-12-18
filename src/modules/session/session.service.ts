@@ -12,6 +12,7 @@ import { isUUID } from 'class-validator';
 import type {
   SessionDto,
   SessionFiles,
+  SessionStage,
   UploadItem,
 } from '../../dto/session.dto.js';
 import { createHash, randomBytes } from 'node:crypto';
@@ -28,27 +29,8 @@ export class SessionService {
     private readonly config: ConfigService,
   ) {}
 
-  async createSession(
-    dto: SessionDto,
-    id: string,
-    device: RequestDevice,
-    idempotencyKey: string,
-  ) {
-    if (!idempotencyKey || !isUUID(idempotencyKey))
-      throw new BadRequestException('Idempotency-key must be a valid UUID');
+  async createSession(dto: SessionDto, id: string, device: RequestDevice) {
     const { tenantId, boothId } = device;
-    const byKey = await this.sessionRepository.findByIdempotencyKey(
-      tenantId,
-      idempotencyKey,
-      boothId,
-    );
-    if (byKey) {
-      if (byKey.paymentId !== id)
-        throw new ConflictException(
-          'Idempotency-Key was already used with different data',
-        );
-      return byKey;
-    }
     const byPayment = await this.sessionRepository.findByPayment(
       tenantId,
       boothId,
@@ -92,19 +74,16 @@ export class SessionService {
         tenantId,
         boothId,
         dto.consentPublish,
-        idempotencyKey,
         { ...sessionData, layoutMappingJson: frame.slots },
         dto.frameId,
       );
     } catch (e: any) {
       if ((e.cause ?? e).code === '23505') {
-        const winner =
-          (await this.sessionRepository.findByIdempotencyKey(
-            tenantId,
-            idempotencyKey,
-            boothId,
-          )) ??
-          (await this.sessionRepository.findByPayment(tenantId, boothId, id));
+        const winner = await this.sessionRepository.findByPayment(
+          tenantId,
+          boothId,
+          id,
+        );
         if (winner) return winner;
       }
       throw e;
@@ -120,8 +99,8 @@ export class SessionService {
     );
 
     if (!dataSession) throw new NotFoundException('Session not found');
-    if (dataSession.status === 'COMPLETED')
-      throw new ConflictException('Session already Completed');
+    if (dataSession.status !== 'IN_PROGRESS')
+      throw new ConflictException(`Session already ${dataSession.status}`);
 
     const prefix = dataSession.consentPublish ? 'public' : 'private';
 
@@ -217,19 +196,35 @@ export class SessionService {
     return map[file.mimetype];
   }
 
-  async updateHearbeat(id: string, device: RequestDevice) {
+  async updateHeartbeat(
+    id: string,
+    stage: SessionStage,
+    device: RequestDevice,
+  ) {
     const { tenantId, boothId } = device;
-    const dataSession = await this.sessionRepository.getSessionById(
+
+    const updated = await this.sessionRepository.updateStage(
       id,
       tenantId,
       boothId,
+      stage,
     );
 
-    if (!dataSession) throw new NotFoundException('Session not found');
-    if (dataSession.status === 'COMPLETED')
-      throw new ConflictException('Session already Completed');
+    if (!updated) {
+      const dataSession = await this.sessionRepository.getSessionById(
+        id,
+        tenantId,
+        boothId,
+      );
 
-    // const updateStatus = await this.sessionRepository.
-    return id;
+      if (!dataSession) throw new NotFoundException('Session not found');
+      if (dataSession.status !== 'IN_PROGRESS') {
+        throw new ConflictException(`Session already ${dataSession.status}`);
+      }
+
+      return dataSession;
+    }
+
+    return updated;
   }
 }

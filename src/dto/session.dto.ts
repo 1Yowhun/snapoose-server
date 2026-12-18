@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsNotEmpty, IsUUID } from 'class-validator';
+import { IsBoolean, IsEnum, IsNotEmpty, IsUUID } from 'class-validator';
 
 export class SessionDto {
   @Transform(({ value }) =>
@@ -11,10 +11,6 @@ export class SessionDto {
   @IsUUID('4', { message: 'Frame ID must be a valid UUID v4' })
   @IsNotEmpty({ message: 'Frame ID is required' })
   frameId: string;
-
-  @IsUUID('4', { message: 'Payment ID must be a valid UUID v4' })
-  @IsNotEmpty({ message: 'Payment ID is required' })
-  paymentId: string;
 }
 
 export const SESSION_FILE_FIELDS = [
@@ -37,3 +33,22 @@ export type UploadItem = {
   file: Express.Multer.File;
   position: number;
 };
+
+export enum SessionStage {
+  TAKING_PHOTOS = 'TAKING_PHOTOS',
+  EDITING = 'EDITING',
+  SCANNING = 'SCANNING',
+}
+
+export const STAGE_ORDER: Record<SessionStage, number> = {
+  [SessionStage.TAKING_PHOTOS]: 1,
+  [SessionStage.EDITING]: 2,
+  [SessionStage.SCANNING]: 3,
+};
+
+export class UpdateHeartbeatDto {
+  @IsEnum(SessionStage, {
+    message: `Invalid stage. Allowed values: ${Object.values(SessionStage).join(', ')}`,
+  })
+  stage: SessionStage;
+}
