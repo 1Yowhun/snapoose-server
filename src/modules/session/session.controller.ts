@@ -19,6 +19,7 @@ import { CurrentUser } from '../../common/decorators/currentUser.decorator.js';
 import {
   SESSION_FILE_FIELDS,
   SessionDto,
+  UpdateHeartbeatDto,
   type SessionFiles,
 } from '../../dto/session.dto.js';
 import { SessionFilesPipe } from '../../common/pipe/session-file.pipe.js';
@@ -34,17 +35,11 @@ export class SessionController {
   @ResponseMessage('Session Photo has been processed')
   @Header('content-type', 'application/json')
   async session(
-    @Headers('idempotency-key') idempotencyKey: string,
     @Body() dto: SessionDto,
     @CurrentUser() device: RequestDevice,
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
-    return await this.sessionService.createSession(
-      dto,
-      id,
-      device,
-      idempotencyKey,
-    );
+    return await this.sessionService.createSession(dto, id, device);
   }
 
   @DeviceOnly()
@@ -65,13 +60,13 @@ export class SessionController {
   }
 
   @DeviceOnly()
-  @Post(':id/hearbeat')
+  @Patch(':id/heartbeat')
   @Header('content-type', 'application/json')
-  async UpdateHearbeat(
+  async heartBeat(
     @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() dto: SessionDto,
+    @Body() dto: UpdateHeartbeatDto,
     @CurrentUser() device: RequestDevice,
   ) {
-    return await this.sessionService.updateHearbeat(id, device);
+    await this.sessionService.updateHeartbeat(id, dto.stage, device);
   }
 }
