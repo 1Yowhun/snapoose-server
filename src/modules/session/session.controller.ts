@@ -42,6 +42,7 @@ export class SessionController {
     return await this.sessionService.createSession(dto, id, device);
   }
 
+  // TODO: nanti hidupkan validasinya
   @DeviceOnly()
   @Patch(':id/complete')
   @ResponseMessage('Session Photo has completed, please wait for qr photo')
@@ -50,10 +51,10 @@ export class SessionController {
       limits: { fileSize: 25 * 1024 * 1024, files: 13 },
     }),
   )
-  @Header('content-type', 'application/json')
   async UpdateSession(
     @CurrentUser() device: RequestDevice,
-    @UploadedFiles(new SessionFilesPipe()) files: SessionFiles,
+    @UploadedFiles() files: SessionFiles,
+    // @UploadedFiles(new SessionFilesPipe()) files: SessionFiles,
     @Param('id', new ParseUUIDPipe()) id: string,
   ) {
     return await this.sessionService.updateSession(id, device, files);
