@@ -149,42 +149,50 @@ export class SessionService {
   ) {
     const base = `${prefix}/tenants/${tenantId}/${sessionId}`;
     const items: UploadItem[] = [];
-
-    const framed = files.framed![0];
-    items.push({
-      kind: 'FRAMED',
-      key: `${base}/framed.${this.ext(framed)}`,
-      file: framed,
-      position: 1,
-    });
-
-    files.photos!.forEach((file, index) => {
+  
+    // TODO: restore validation jika file wajib sudah dipastikan selalu terkirim
+    const framed = files?.framed?.[0];
+    if (framed) {
+      items.push({
+        kind: 'FRAMED',
+        key: `${base}/framed.${this.ext(framed)}`,
+        file: framed,
+        position: items.length + 1,
+      });
+    }
+  
+    (files?.photos ?? []).forEach((file, index) => {
       items.push({
         kind: 'PHOTO',
         key: `${base}/photo-${index + 1}.${this.ext(file)}`,
         file,
-        position: index + 2,
+        position: items.length + 1,
       });
     });
-
-    const gif = files.gif![0];
-    items.push({
-      kind: 'GIF',
-      key: `${base}/gif-combine.${this.ext(gif)}`,
-      file: gif,
-      position: items.length + 1,
-    });
-
-    const livePhotos = files.livePhoto![0];
-    items.push({
-      kind: 'LIVE_VIDEO',
-      key: `${base}/live-photo.${this.ext(livePhotos)}`,
-      file: livePhotos,
-      position: items.length + 1,
-    });
-
+  
+    const gif = files?.gif?.[0];
+    if (gif) {
+      items.push({
+        kind: 'GIF',
+        key: `${base}/gif-combine.${this.ext(gif)}`,
+        file: gif,
+        position: items.length + 1,
+      });
+    }
+  
+    const livePhoto = files?.livePhoto?.[0];
+    if (livePhoto) {
+      items.push({
+        kind: 'LIVE_VIDEO',
+        key: `${base}/live-photo.${this.ext(livePhoto)}`,
+        file: livePhoto,
+        position: items.length + 1,
+      });
+    }
+  
     return items;
   }
+  
 
   private ext(file: Express.Multer.File) {
     const map: Record<string, string> = {
