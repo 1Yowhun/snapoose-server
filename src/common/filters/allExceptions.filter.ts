@@ -20,6 +20,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
 
     const cause = exception?.cause ?? exception;
+    console.log(cause)
 
     this.logger.logError(
       `Unhandled request error: method=${req.method} path=${req.path}`,
