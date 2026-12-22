@@ -5,31 +5,89 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { MidtransClient } from '../../shared/infra/midtrans/midtrans.client.js';
-import { AppLogger } from '../../common/logger.service.js';
 import { SessionRepository } from './session.repository.js';
 import { RequestDevice } from '../../entity/requestUser.entity.js';
 import { isUUID } from 'class-validator';
-import type {
-  SessionDto,
-  SessionFiles,
-  SessionStage,
-  UploadItem,
-} from '../../dto/session.dto.js';
+import type { SessionDto, SessionStage } from '../../dto/session.dto.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { StorageService } from '../../shared/infra/cloudflare/storage.service.js';
 import { ConfigService } from '@nestjs/config';
+
+const UPLOAD_URL_TTL = 60 * 60; // detik
+
+const UPLOAD_FILES = {
+  FRAMED: { contentType: 'image/jpeg', ext: 'jpg' },
+  PHOTO: { contentType: 'image/jpeg', ext: 'jpg' },
+  GIF: { contentType: 'image/gif', ext: 'gif' },
+  LIVE_VIDEO: { contentType: 'video/mp4', ext: 'mp4' },
+} as const;
+
+type UploadKind = keyof typeof UPLOAD_FILES;
 
 @Injectable()
 export class SessionService {
   constructor(
     private readonly midtrans: MidtransClient,
-    private readonly logger: AppLogger,
     private readonly sessionRepository: SessionRepository,
     private readonly storage: StorageService,
     private readonly config: ConfigService,
   ) {}
 
   async createSession(dto: SessionDto, id: string, device: RequestDevice) {
+    const { tenantId, boothId } = device;
+    const { downloadTokenHash, ...session } = await this.findOrCreateSession(
+      dto,
+      id,
+      device,
+    );
+    // Replay session yang sudah selesai: perilaku lama, tanpa URL upload
+    if (session.status !== 'IN_PROGRESS') return session;
+
+    const token = randomBytes(32).toString('base64url');
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const saved = await this.sessionRepository.setDownloadToken(
+      session.id,
+      tenantId,
+      boothId,
+      tokenHash,
+    );
+    if (!saved) throw new ConflictException('Session already finished');
+
+    const { captureCount } = (await this.sessionRepository.getSessionById(
+      session.id,
+      tenantId,
+      boothId,
+    ))!;
+    const prefix = session.consentPublish ? 'public' : 'private';
+    const uploads = await Promise.all(
+      this.planUploads(prefix, tenantId, session.id, captureCount).map(
+        async (u) => ({
+          kind: u.kind,
+          position: u.position,
+          contentType: u.contentType,
+          url: await this.storage.putPresignedUrl(
+            u.key,
+            u.contentType,
+            UPLOAD_URL_TTL,
+          ),
+        }),
+      ),
+    );
+
+    const base = this.config.getOrThrow<string>('DOWNLOAD_PAGE_URL');
+    return {
+      ...session,
+      downloadUrl: `${base}s/${token}`,
+      uploadExpiresAt: new Date(Date.now() + UPLOAD_URL_TTL * 1000),
+      uploads,
+    };
+  }
+
+  private async findOrCreateSession(
+    dto: SessionDto,
+    id: string,
+    device: RequestDevice,
+  ) {
     const { tenantId, boothId } = device;
     const byPayment = await this.sessionRepository.findByPayment(
       tenantId,
@@ -90,118 +148,69 @@ export class SessionService {
     }
   }
 
-  async updateSession(id: string, device: RequestDevice, files: SessionFiles) {
+  async completeSession(id: string, device: RequestDevice) {
     const { tenantId, boothId } = device;
-    const dataSession = await this.sessionRepository.getSessionById(
+    const session = await this.sessionRepository.getSessionById(
       id,
       tenantId,
       boothId,
     );
+    if (!session) throw new NotFoundException('Session not found');
+    if (session.status !== 'IN_PROGRESS')
+      throw new ConflictException(`Session already ${session.status}`);
 
-    if (!dataSession) throw new NotFoundException('Session not found');
-    if (dataSession.status !== 'IN_PROGRESS')
-      throw new ConflictException(`Session already ${dataSession.status}`);
+    const prefix = session.consentPublish ? 'public' : 'private';
+    const items = await Promise.all(
+      this.planUploads(prefix, tenantId, id, session.captureCount).map(
+        async (u) => ({ ...u, head: await this.storage.head(u.key) }),
+      ),
+    );
 
-    const prefix = dataSession.consentPublish ? 'public' : 'private';
-
-    const items = this.buildItems(prefix, id, files, tenantId);
-
-    const token = randomBytes(32).toString('base64url');
-    const tokenHash = createHash('sha256').update(token).digest('hex');
-
-    try {
-      await Promise.all(
-        items.map((i) =>
-          this.storage.upload(i.key, i.file.buffer, i.file.mimetype),
-        ),
+    // size 0 dianggap tidak ada: constraint media_size_positive akan menolak dengan 500
+    const missing = items
+      .filter((i) => !i.head?.size)
+      .map((i) => i.key.split('/').pop());
+    if (missing.length)
+      throw new BadRequestException(
+        `Missing uploaded files: ${missing.join(', ')}`,
       );
-      await this.sessionRepository.finishSession(
-        id,
-        tenantId,
-        boothId,
-        tokenHash,
-        items,
-      );
-    } catch (e) {
-      if (!(e instanceof ConflictException)) {
-        await this.storage
-          .deleteMany(items.map((i) => i.key))
-          .catch((err) =>
-            this.logger.error(
-              `Cleanup failed for session ${id}`,
-              String(err),
-              SessionService.name,
-            ),
-          );
-      }
-      throw e;
-    }
 
-    const base = this.config.getOrThrow<string>('DOWNLOAD_PAGE_URL');
-    return { url: `${base}s/${token}` };
+    await this.sessionRepository.finishSession(
+      id,
+      tenantId,
+      boothId,
+      items.map((i) => ({
+        kind: i.kind,
+        key: i.key,
+        contentType: i.contentType,
+        sizeBytes: i.head!.size,
+        position: i.position,
+      })),
+    );
   }
 
-  private buildItems(
+  private planUploads(
     prefix: string,
-    sessionId: string,
-    files: SessionFiles,
     tenantId: string,
+    sessionId: string,
+    captureCount: number,
   ) {
     const base = `${prefix}/tenants/${tenantId}/${sessionId}`;
-    const items: UploadItem[] = [];
-  
-    // TODO: restore validation jika file wajib sudah dipastikan selalu terkirim
-    const framed = files?.framed?.[0];
-    if (framed) {
-      items.push({
-        kind: 'FRAMED',
-        key: `${base}/framed.${this.ext(framed)}`,
-        file: framed,
-        position: items.length + 1,
-      });
-    }
-  
-    (files?.photos ?? []).forEach((file, index) => {
-      items.push({
-        kind: 'PHOTO',
-        key: `${base}/photo-${index + 1}.${this.ext(file)}`,
-        file,
-        position: items.length + 1,
-      });
-    });
-  
-    const gif = files?.gif?.[0];
-    if (gif) {
-      items.push({
-        kind: 'GIF',
-        key: `${base}/gif-combine.${this.ext(gif)}`,
-        file: gif,
-        position: items.length + 1,
-      });
-    }
-  
-    const livePhoto = files?.livePhoto?.[0];
-    if (livePhoto) {
-      items.push({
-        kind: 'LIVE_VIDEO',
-        key: `${base}/live-photo.${this.ext(livePhoto)}`,
-        file: livePhoto,
-        position: items.length + 1,
-      });
-    }
-  
-    return items;
-  }
-  
-
-  private ext(file: Express.Multer.File) {
-    const map: Record<string, string> = {
-      'image/jpeg': 'jpg',
-      'image/png': 'png',
-      'video/mp4': 'mp4',
-      'image/gif': 'gif',
-    };
-    return map[file.mimetype];
+    const files: [UploadKind, string][] = [
+      ['FRAMED', 'framed'],
+      ...Array.from(
+        { length: captureCount },
+        (_, i): [UploadKind, string] => ['PHOTO', `photo-${i + 1}`],
+      ),
+      ['GIF', 'gif-combine'],
+      ['LIVE_VIDEO', 'live-photo'],
+    ];
+    return files.map(([kind, name], i) => ({
+      kind,
+      position: i + 1,
+      contentType: UPLOAD_FILES[kind].contentType,
+      key: `${base}/${name}.${UPLOAD_FILES[kind].ext}`,
+    }));
   }
 
   async updateHeartbeat(
