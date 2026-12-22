@@ -146,8 +146,10 @@ export class SessionRepository {
         id: sessions.id,
         status: sessions.status,
         consentPublish: sessions.consentPublish,
+        captureCount: frames.captureCount,
       })
       .from(sessions)
+      .innerJoin(frames, eq(frames.id, sessions.frameId))
       .where(
         and(
           eq(sessions.id, id),
@@ -159,15 +161,36 @@ export class SessionRepository {
     return data ?? null;
   }
 
-  async finishSession(
+  async setDownloadToken(
     id: string,
     tenantId: string,
     boothId: string,
     tokenHash: string,
+  ) {
+    const [row] = await this.db
+      .update(sessions)
+      .set({ downloadTokenHash: tokenHash })
+      .where(
+        and(
+          eq(sessions.id, id),
+          eq(sessions.tenantId, tenantId),
+          eq(sessions.boothId, boothId),
+          eq(sessions.status, 'IN_PROGRESS'),
+        ),
+      )
+      .returning({ id: sessions.id });
+    return !!row;
+  }
+
+  async finishSession(
+    id: string,
+    tenantId: string,
+    boothId: string,
     items: {
       kind: string;
       key: string;
-      file: Express.Multer.File;
+      contentType: string;
+      sizeBytes: number;
       position: number;
     }[],
   ) {
@@ -177,7 +200,6 @@ export class SessionRepository {
         .set({
           status: 'COMPLETED',
           completedAt: new Date(),
-          downloadTokenHash: tokenHash,
         })
         .where(
           and(
@@ -196,8 +218,8 @@ export class SessionRepository {
           sessionId: updated.id,
           kind: item.kind,
           r2Key: item.key,
-          contentType: item.file.mimetype,
-          sizeBytes: item.file.size,
+          contentType: item.contentType,
+          sizeBytes: item.sizeBytes,
           position: item.position,
         })),
       );
