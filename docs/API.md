@@ -1,6 +1,6 @@
 # Snapoose Pro — API Documentation
 
-Dokumentasi REST API backend Snapoose Pro, ditulis berdasarkan controller, DTO, service, repository, dan schema saat ini. Diperbarui pada **17 Desember 2026**.
+Dokumentasi REST API backend Snapoose Pro, ditulis berdasarkan controller, DTO, service, repository, dan schema saat ini. Diperbarui pada **22 Desember 2026**.
 
 Dokumentasi dipecah sesuai aplikasi yang memanggilnya:
 
@@ -20,7 +20,7 @@ File ini hanya berisi aturan yang berlaku untuk semua aplikasi.
 | Port                  | Environment variable `PORT`; default `3001`                        |
 | Prefix                | `/api/v1`                                                          |
 | Body biasa            | `application/json`                                                 |
-| Upload file           | `multipart/form-data` (tenant, frame, session complete)            |
+| Upload file           | `multipart/form-data` (tenant, frame). File session diunggah desktop langsung ke R2 lewat presigned URL |
 | URL halaman download  | Environment variable `DOWNLOAD_PAGE_URL`, **harus diakhiri `/`**   |
 
 Path pada dokumentasi ditulis relatif terhadap base URL. Contoh: `GET /frame` berarti `GET http://localhost:3001/api/v1/frame`.
@@ -126,7 +126,7 @@ Error internal: `{ "statusCode": 500, "message": "Internal server error" }`. Di 
 | POST   | `/payment/webhook`                                | Public (Midtrans) | Midtrans  | Desktop |
 | POST   | `/session/:id`                                    | Device token      | Desktop   | Desktop |
 | PATCH  | `/session/:id/complete`                           | Device token      | Desktop   | Desktop |
-| POST   | `/session/:id/hearbeat`                           | Device token      | Desktop   | Desktop (belum selesai) |
+| PATCH  | `/session/:id/heartbeat`                          | Device token      | Desktop   | Desktop |
 | GET    | `/public/sessions/:token`                         | Public (token)    | Download page | Public |
 | GET    | `/public/sessions/:token/media/:mediaId/download` | Public (token)    | Download page | Public |
 
@@ -134,4 +134,4 @@ Relasi katalog: product ↔ booth (`product_booths`) dan frame ↔ product (`pro
 
 Belum tersedia: `GET /frame/:id`, refresh token, logout, hapus resource, GET tenant, penandaan session `INTERRUPTED` beserta voucher kompensasinya, daftar session untuk dashboard, dan pembuatan ulang QR download.
 
-Status session sekarang `IN_PROGRESS` / `COMPLETED` / `INTERRUPTED` (sebelumnya `STARTED` / `FINISHED`). Migration database untuk perubahan ini **belum dibuat**; lihat [API-desktop.md](API-desktop.md#6-session).
+Status session sekarang `IN_PROGRESS` / `COMPLETED` / `INTERRUPTED` (sebelumnya `STARTED` / `FINISHED`), dengan kolom `stage` dan `last_heartbeat_at` yang diisi heartbeat. Migration-nya (`busy_randall`, `charming_luminals`) sudah dijalankan di database development. `POST /session/:id` tidak lagi memakai header `Idempotency-Key` maupun `paymentId` di body, dan sekarang mengembalikan `downloadUrl` serta presigned URL upload (`uploads`, berlaku 60 menit). `PATCH /session/:id/complete` tidak lagi menerima file; backend hanya mengecek file di R2. Lihat [API-desktop.md](API-desktop.md#6-session).

@@ -1,8 +1,8 @@
 # Snapoose Pro — API Halaman Download (Publik)
 
-Endpoint untuk halaman web yang dibuka pelanggan setelah memindai QR di booth (SvelteKit). Diperbarui pada **17 Desember 2026**.
+Endpoint untuk halaman web yang dibuka pelanggan setelah memindai QR di booth (SvelteKit). Diperbarui pada **22 Desember 2026**.
 
-Aturan umum (base URL, format respons, format error) ada di [API.md](API.md). URL QR dibuat oleh `PATCH /session/:id/complete` di [API-desktop.md](API-desktop.md#selesaikan-session--patch-sessionidcomplete).
+Aturan umum (base URL, format respons, format error) ada di [API.md](API.md). URL QR (`downloadUrl`) dibuat oleh `POST /session/:id` di [API-desktop.md](API-desktop.md#mulai-session--post-sessionid), dan baru bisa dibuka setelah `PATCH /session/:id/complete` berhasil.
 
 Dua endpoint tanpa login untuk aplikasi web yang dibuka pelanggan setelah memindai QR. Satu-satunya kredensial adalah token di URL (`{DOWNLOAD_PAGE_URL}s/{token}`). Endpoint ini berada di prefix `/public` dan memakai `@Public()`.
 
@@ -71,8 +71,8 @@ Header respons: `Cache-Control: no-store`. Respons dibungkus format sukses biasa
 
 ## Alur pengujian manual
 
-1. Ambil token dari `data.url` hasil `PATCH /session/{sessionId}/complete` (bagian setelah `/s/`).
-2. Ambil token dari `data.url` (bagian setelah `/s/`), lalu panggil `GET /public/sessions/{token}` tanpa header Authorization. Pastikan `data.media` berisi semua file.
+1. Ambil token dari `data.downloadUrl` hasil `POST /session/{paymentId}` yang **terakhir** (bagian setelah `/s/`). Token dari request sebelumnya tidak berlaku lagi.
+2. Selesaikan session (unggah file ke R2, lalu `PATCH /session/{sessionId}/complete`), lalu panggil `GET /public/sessions/{token}` tanpa header Authorization. Pastikan `data.media` berisi semua file.
 3. Buka `GET /public/sessions/{token}/media/{mediaId}/download` dengan `mediaId` dari langkah sebelumnya. Respons harus `302` dengan header `Location` berisi presigned URL R2; matikan opsi "follow redirects" di Postman agar header tersebut terlihat.
 
 ## Batasan implementasi
@@ -81,5 +81,5 @@ Header respons: `Cache-Control: no-store`. Respons dibungkus format sukses biasa
 | ----------------- | ------------------------------ |
 | `previewUrl`       | `StorageService.getUrl(key)` saat ini mengembalikan key R2 apa adanya, bukan URL. Akibatnya `previewUrl` di `GET /public/sessions/:token` tidak dapat dibuka browser. Presigned URL pratinjau (`previewUrl()` di `StorageService`) tidak dipakai oleh endpoint ini                                         |
 | Rate limit dan log | Belum ada rate limit. `logMiddleware` mencatat `req.path` pada level debug, sehingga token pada `/public/sessions/:token` ikut tercatat di log                                                                                                                                                         |
-| QR hilang         | Token hanya muncul sekali di respons desktop dan tidak bisa dipulihkan. Belum ada endpoint untuk membuat ulang QR |
+| QR hilang         | Token hanya muncul di respons `POST /session/:id`. Setelah session `COMPLETED`, token tidak bisa dipulihkan; belum ada endpoint untuk membuat ulang QR |
 | CORS              | `enableCors` belum membatasi origin; batasi ke domain halaman download sebelum production |

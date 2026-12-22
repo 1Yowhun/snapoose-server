@@ -1,6 +1,6 @@
 # Snapoose Pro — API Desktop
 
-Endpoint untuk aplikasi desktop booth (Electron): instalasi perangkat, sinkronisasi frame, cek voucher, payment QRIS, session foto, dan heartbeat. Diperbarui pada **17 Desember 2026**.
+Endpoint untuk aplikasi desktop booth (Electron): instalasi perangkat, sinkronisasi frame, cek voucher, payment QRIS, session foto, dan heartbeat. Diperbarui pada **22 Desember 2026**.
 
 Aturan umum (base URL, format respons, format error, validasi) ada di [API.md](API.md). Endpoint dashboard ada di [API-dashboard.md](API-dashboard.md); halaman yang dibuka pelanggan setelah scan QR ada di [API-public.md](API-public.md).
 
@@ -12,7 +12,7 @@ Aturan umum (base URL, format respons, format error, validasi) ada di [API.md](A
 - [Sinkronisasi frame](#4-sinkronisasi-frame)
 - [Payment](#5-payment)
 - [Session](#6-session)
-- [Heartbeat (belum selesai)](#7-heartbeat-belum-selesai)
+- [Heartbeat](#7-heartbeat)
 - [Alur pengujian manual](#8-alur-pengujian-manual-di-postman)
 - [Batasan implementasi](#9-batasan-implementasi)
 
@@ -29,9 +29,9 @@ Aturan umum (base URL, format respons, format error, validasi) ada di [API.md](A
 | GET    | `/payment/:id/status`    | Device token                  | 200    | Payment status retrieved successfully                 | Payment                                             |
 | POST   | `/payment/:id/cancel`    | Device token                  | 201    | Payment canceled successfully                         | Tidak ada                                           |
 | POST   | `/payment/webhook`       | Public (dipanggil Midtrans)   | 200    | Webhook successfully                                  | `{ received: true }`                                |
-| POST   | `/session/:id`           | Device token                  | 201    | Session Photo has been processed                      | Session; `:id` = ID payment                         |
-| PATCH  | `/session/:id/complete`  | Device token                  | 200    | Session Photo has completed, please wait for qr photo | `{ url }`; `:id` = ID session                       |
-| POST   | `/session/:id/hearbeat`  | Device token                  | 201    | Request completed successfully                        | ID session (belum selesai)                          |
+| POST   | `/session/:id`           | Device token                  | 201    | Session Photo has been processed                      | Session + `downloadUrl` + `uploads`; `:id` = ID payment |
+| PATCH  | `/session/:id/complete`  | Device token                  | 200    | Session Photo has completed                           | Tidak ada; `:id` = ID session                       |
+| PATCH  | `/session/:id/heartbeat` | Device token                  | 200    | Request completed successfully                        | Tidak ada; `:id` = ID session                       |
 
 Alur utama:
 
@@ -41,7 +41,10 @@ GET /desk/sync (polling)
 POST /voucher/validate (opsional, saat pelanggan mengetik kode)
 POST /payment → GET /payment/:id/status (polling) → PAID
                 └─ pelanggan batal → POST /payment/:id/cancel
-POST /session/{paymentId} (+ frameId) → (foto, heartbeat) → PATCH /session/{sessionId}/complete → QR { url }
+POST /session/{paymentId} (+ frameId) → { downloadUrl, uploads }
+  → PATCH /session/{sessionId}/heartbeat (berkala)
+  → PUT file ke uploads[].url (langsung ke R2)
+  → PATCH /session/{sessionId}/complete → tampilkan QR dari downloadUrl
 ```
 
 ## 2. Header dan device token
@@ -512,7 +515,7 @@ QR sandbox tidak bisa dibayar dengan aplikasi e-wallet sungguhan. Salin `qrStrin
 
 ## 6. Session
 
-Session adalah satu pelaksanaan sesi foto untuk satu payment. Dibuat setelah payment `PAID` dengan frame pilihan pelanggan, lalu diselesaikan ketika pelanggan menekan tombol selesai/unduh QR. Semua endpoint dipanggil aplikasi desktop dengan device token; tenant dan booth selalu diambil dari token, bukan dari body.
+Session adalah satu pelaksanaan sesi foto untuk satu payment. Dibuat setelah payment `PAID` dengan frame pilihan pelanggan, lalu diselesaikan ketika pelanggan menekan tombol selesai/unduh QR. File foto tidak melewati backend: desktop mengunggahnya langsung ke R2 dengan presigned URL yang diberikan saat session dibuat. Semua endpoint dipanggil aplikasi desktop dengan device token; tenant dan booth selalu diambil dari token, bukan dari body.
 
 ```http
 Authorization: Bearer <device token>
@@ -520,59 +523,54 @@ X-DEVICE-ID: DEVICE-JKT-001
 ```
 
 ```text
-POST /payment  →  PAID  →  POST /session/{paymentId}  →  (foto)  →  PATCH /session/{sessionId}/complete  →  { url }
+POST /payment  →  PAID  →  POST /session/{paymentId}  →  (foto + heartbeat)  →  PUT ke R2  →  PATCH /session/{sessionId}/complete  →  QR
 ```
 
-Perhatikan perbedaan ID: `POST /session/:id` memakai **ID payment**, sedangkan `PATCH /session/:id/complete` memakai **ID session** (`data.id` dari respons POST).
+Perhatikan perbedaan ID: `POST /session/:id` memakai **ID payment**, sedangkan `PATCH /session/:id/heartbeat` dan `PATCH /session/:id/complete` memakai **ID session** (`data.id` dari respons POST).
 
-> **Perlu migration database.** Status session di kode sudah berganti menjadi `IN_PROGRESS` / `COMPLETED` / `INTERRUPTED`, dan ada kolom baru `stage`. Belum ada file migration untuk perubahan ini (migration terakhir `20261212100040_goofy_cardiac`), sehingga database masih memakai `STARTED`/`FINISHED`. Sebelum migration dijalankan, session baru tersimpan `STARTED` (default lama) dan `PATCH /session/:id/complete` selalu gagal `409`, karena kode mencari `status = 'IN_PROGRESS'`. Lihat [batasan](#9-batasan-implementasi).
+Migration `20261218043208_busy_randall` mengubah kolom `status` menjadi enum (`IN_PROGRESS` / `COMPLETED` / `INTERRUPTED`) dan menambah kolom `stage`. Migration `20261218053353_charming_luminals` menghapus kolom `idempotency_key` dan menambah `last_heartbeat_at`. Keduanya sudah dijalankan di database development.
 
 ### Status session
 
 | `status`      | Arti                                                                      | Final? |
 | ------------- | ------------------------------------------------------------------------- | ------ |
 | `IN_PROGRESS` | Session dibuat, foto belum diselesaikan. Nilai awal                       | Tidak  |
-| `COMPLETED`   | File sudah diunggah, media tercatat, dan token download dibuat            | Ya     |
-| `INTERRUPTED` | Session terputus (booth berhenti mengirim heartbeat). **Belum ada kode yang mengisi status ini**; rencananya dibahas di [Heartbeat](#7-heartbeat-belum-selesai) | Ya |
+| `COMPLETED`   | Semua file ada di R2 dan media tercatat; halaman download aktif           | Ya     |
+| `INTERRUPTED` | Session terputus (booth berhenti mengirim heartbeat). **Belum ada kode yang mengisi status ini**; rencananya dibahas di [Heartbeat](#7-heartbeat) | Ya |
 
 Perpindahan `IN_PROGRESS` → `COMPLETED` memakai update bersyarat `WHERE status = 'IN_PROGRESS'`, sehingga dua request `complete` yang datang bersamaan hanya berhasil satu kali, dan session `INTERRUPTED` tidak bisa diselesaikan.
 
-Kolom `stage` mencatat langkah pelanggan: `TAKING_PHOTOS` (nilai awal), `EDITING`, atau `SCANNING`. Saat ini kolom hanya diisi default; heartbeat belum mengubahnya.
+Kolom `stage` mencatat langkah pelanggan: `TAKING_PHOTOS` (nilai awal), `EDITING`, lalu `SCANNING`. Nilainya diubah oleh [heartbeat](#7-heartbeat) dan hanya bisa maju, tidak mundur. Kolom `lastHeartbeatAt` berisi waktu heartbeat terakhir; nilai awalnya waktu session dibuat.
 
 ### Mulai session — `POST /session/:id`
 
 `:id` adalah ID payment (`data.id` dari `POST /payment`), divalidasi `ParseUUIDPipe`.
 
 ```http
-Idempotency-Key: 0b7f8c1e-5d2a-4e63-9a41-7c8d9e0f1a2b
 Content-Type: application/json
 ```
 
-| Input                    | Tipe    | Validasi / perilaku                                                                                |
-| ------------------------ | ------- | -------------------------------------------------------------------------------------------------- |
-| Header `Idempotency-Key` | string  | Wajib, UUID. Dibuat desktop sebelum request pertama dan dipakai ulang pada setiap retry            |
-| Body `consentPublish`    | boolean | Wajib, `true` atau `false` (string `"true"`/`"false"` juga diterima). `true` = file disimpan tanpa batas waktu; `false` = link berlaku 7 hari |
-| Body `frameId`           | string  | Wajib, UUID v4. Frame yang dipilih pelanggan. Harus milik tenant, aktif, dalam periode berlaku, dan terhubung ke product payment (`product_frames`) |
-| Body `paymentId`         | string  | Wajib, UUID v4, tetapi **tidak dipakai**. ID payment tetap diambil dari path `:id`; isi dengan nilai yang sama |
+| Input                 | Tipe    | Validasi / perilaku                                                                                |
+| --------------------- | ------- | -------------------------------------------------------------------------------------------------- |
+| Body `consentPublish` | boolean | Wajib, `true` atau `false` (string `"true"`/`"false"` juga diterima). `true` = file disimpan tanpa batas waktu; `false` = link berlaku 7 hari |
+| Body `frameId`        | string  | Wajib, UUID v4. Frame yang dipilih pelanggan. Harus milik tenant, aktif, dalam periode berlaku, dan terhubung ke product payment (`product_frames`) |
 
 ```json
 {
   "consentPublish": false,
-  "frameId": "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a",
-  "paymentId": "3f0a6d1e-6c1f-4a8e-9b0a-1f2e3d4c5b6a"
+  "frameId": "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f6a"
 }
 ```
 
-Field lain ditolak `400` (`forbidNonWhitelisted`).
+Field lain ditolak `400` (`forbidNonWhitelisted`), **termasuk `paymentId`** yang sebelumnya wajib. ID payment hanya diambil dari path `:id`. Header `Idempotency-Key` tidak lagi dipakai; jika masih dikirim, header itu diabaikan.
 
 Langkah backend:
 
-1. Cari session berdasarkan `Idempotency-Key` (dibatasi tenant dan booth token). Jika ada dan `paymentId`-nya sama dengan `:id`, session itu dikembalikan; jika berbeda, `409`.
-2. Cari session berdasarkan payment. Jika payment sudah punya session (misalnya key hilang lalu desktop mengirim key baru), session yang ada dikembalikan.
-3. Ambil payment untuk tenant dan booth token. Tidak ditemukan → `404`. Status database bukan `PAID` → `409`.
-4. Jika total payment bukan Rp0: cek ke Midtrans (`GET /v2/{orderId}/status`). Jika `transaction_status` bukan `settlement` atau `capture` → `409`. Payment Rp0 (voucher 100%) tidak dicek ke Midtrans.
-5. Cek frame: `frameId` harus milik tenant token, `isActive = true`, sekarang berada dalam `validFrom`–`validUntil` (null = tanpa batas), dan terhubung ke product payment. Jika tidak → `404 Frame not available for this product`.
-6. Simpan session `IN_PROGRESS` dengan `stage = TAKING_PHOTOS`. Kolom diisi dari data saat ini:
+1. Cari session berdasarkan payment (dibatasi tenant dan booth token). Jika payment sudah punya session, langsung ke langkah 7 dengan session itu. Inilah yang membuat retry aman tanpa `Idempotency-Key`.
+2. Ambil payment untuk tenant dan booth token. Tidak ditemukan → `404`. Status database bukan `PAID` → `409`.
+3. Jika total payment bukan Rp0: cek ke Midtrans (`GET /v2/{orderId}/status`). Jika `transaction_status` bukan `settlement` atau `capture` → `409`. Payment Rp0 (voucher 100%) tidak dicek ke Midtrans.
+4. Cek frame: `frameId` harus milik tenant token, `isActive = true`, sekarang berada dalam `validFrom`–`validUntil` (null = tanpa batas), dan terhubung ke product payment. Jika tidak → `404 Frame not available for this product`.
+5. Simpan session `IN_PROGRESS` dengan `stage = TAKING_PHOTOS` dan `lastHeartbeatAt = now()`. Kolom diisi dari data saat ini:
 
    | Kolom session             | Sumber                                           |
    | ------------------------- | ------------------------------------------------ |
@@ -584,13 +582,22 @@ Langkah backend:
    | `layoutMappingJson`       | `frames.slots` dari frame di body (disalin; perubahan frame tidak memengaruhi session yang sudah ada) |
    | `expiresAt`               | `null` jika `consentPublish = true`; selain itu waktu pembuatan + 7 hari |
 
-7. Jika insert bentrok unique constraint (`23505`; dua request dengan key yang sama masuk bersamaan), backend mengambil session pemenang dan mengembalikannya.
+6. Jika insert bentrok unique constraint (`23505`; dua request untuk payment yang sama masuk bersamaan), backend mengambil session pemenang berdasarkan payment.
+7. Jika session bukan `IN_PROGRESS` (replay setelah session `COMPLETED` atau `INTERRUPTED`), baris session dikembalikan **tanpa** `downloadUrl` dan `uploads`.
+8. Buat token download baru (43 karakter base64url) dan simpan hash SHA-256-nya ke `downloadTokenHash`, hanya selama status masih `IN_PROGRESS`. Jika status berubah di antara langkah 7 dan 8 → `409 Session already finished`. Karena token dibuat ulang **setiap** request, `downloadUrl` dari request sebelumnya tidak berlaku lagi.
+9. Susun daftar file dari `captureCount` frame session (lihat [tabel file](#upload-file-ke-r2)), lalu buat satu presigned `PUT` URL per file yang berlaku **60 menit**. `Content-Type` ikut ditandatangani.
 
-Pada replay (langkah 1 dan 2), `frameId` di body tidak dicek ulang; session dikembalikan dengan frame yang tersimpan saat pertama dibuat.
+Pada replay (langkah 1), `frameId` di body tidak dicek ulang; session dikembalikan dengan frame yang tersimpan saat pertama dibuat.
 
 Satu payment hanya bisa punya satu session (unique `paymentId`).
 
-Respons `201` berisi seluruh baris session:
+Respons `201` berisi baris session (tanpa `downloadTokenHash`) ditambah tiga field:
+
+| Field             | Isi                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| `downloadUrl`     | Isi QR: `{DOWNLOAD_PAGE_URL}s/{token}`. Halamannya baru bisa dibuka setelah `complete` berhasil |
+| `uploadExpiresAt` | Batas berlaku semua URL di `uploads` (60 menit dari sekarang)                         |
+| `uploads`         | Daftar file yang wajib diunggah; satu presigned URL per file                          |
 
 ```json
 {
@@ -614,84 +621,109 @@ Respons `201` berisi seluruh baris session:
     "layoutMappingJson": [
       { "x": 40, "y": 60, "width": 500, "height": 500, "photoIndex": 0, "color": "#FFFFFF", "rotation": 0 }
     ],
-    "idempotencyKey": "0b7f8c1e-5d2a-4e63-9a41-7c8d9e0f1a2b",
-    "downloadTokenHash": null,
+    "lastHeartbeatAt": "2026-11-26T03:00:00.000Z",
     "createdAt": "2026-11-26T03:00:00.000Z",
     "expiresAt": "2026-12-03T03:00:00.000Z",
-    "completedAt": null
+    "completedAt": null,
+    "downloadUrl": "https://photos.example.com/s/Qm9uZ2Fp...43-karakter",
+    "uploadExpiresAt": "2026-11-26T04:00:00.000Z",
+    "uploads": [
+      { "kind": "FRAMED", "position": 1, "contentType": "image/jpeg", "url": "https://<account>.r2.cloudflarestorage.com/<bucket>/private/tenants/.../framed.jpg?X-Amz-Algorithm=...&X-Amz-Signature=..." },
+      { "kind": "PHOTO", "position": 2, "contentType": "image/jpeg", "url": "https://...photo-1.jpg?..." },
+      { "kind": "PHOTO", "position": 3, "contentType": "image/jpeg", "url": "https://...photo-2.jpg?..." },
+      { "kind": "PHOTO", "position": 4, "contentType": "image/jpeg", "url": "https://...photo-3.jpg?..." },
+      { "kind": "GIF", "position": 5, "contentType": "image/gif", "url": "https://...gif-combine.gif?..." },
+      { "kind": "LIVE_VIDEO", "position": 6, "contentType": "video/mp4", "url": "https://...live-photo.mp4?..." }
+    ]
   }
 }
 ```
 
-Replay (key sama, atau payment yang sama) juga dijawab `201` dengan session yang sudah ada, apa pun statusnya. Periksa `data.status`.
+- `DOWNLOAD_PAGE_URL` harus diakhiri `/`, karena kode menyambung `s/` langsung.
+- Token hanya muncul di respons ini; database hanya menyimpan hash-nya. Jika respons hilang, kirim ulang request yang sama untuk mendapat token dan URL baru (selama session masih `IN_PROGRESS`).
+- Replay session yang sudah `COMPLETED`/`INTERRUPTED` dijawab `201` dengan baris session saja, tanpa `downloadUrl`, `uploadExpiresAt`, dan `uploads`. Periksa `data.status`.
 
 | Status | Message                                                  | Penyebab                                                   |
 | ------ | -------------------------------------------------------- | ---------------------------------------------------------- |
-| 400    | `Idempotency-key must be a valid UUID`                   | Header tidak ada / bukan UUID                              |
 | 400    | Pesan dari `ParseUUIDPipe`                               | `:id` bukan UUID                                           |
-| 400    | Array pesan validasi                                     | `consentPublish` bukan boolean, `frameId`/`paymentId` tidak ada atau bukan UUID v4, atau ada field lain |
+| 400    | Array pesan validasi                                     | `consentPublish` bukan boolean, `frameId` tidak ada atau bukan UUID v4, atau ada field lain (termasuk `paymentId`) |
 | 404    | `Payment not found`                                      | Payment tidak ada, atau bukan milik tenant/booth token     |
 | 404    | `Frame not available for this product`                   | Frame tidak ada, milik tenant lain, nonaktif, di luar periode, atau tidak terhubung ke product payment |
 | 409    | `Payment is not paid`                                    | Status payment di database bukan `PAID`                    |
 | 409    | `Payment was not settled in Midtrans`                    | Midtrans belum melaporkan `settlement`/`capture` (payment berbayar) |
-| 409    | `Idempotency-Key was already used with different data`   | Key dipakai ulang untuk payment lain                       |
+| 409    | `Session already finished`                               | Session selesai bersamaan dengan request ini (langkah 8)   |
+
+### Upload file ke R2
+
+File **tidak dikirim ke backend**. Desktop mengunggah tiap file langsung ke R2 memakai `uploads[].url`:
+
+```http
+PUT <uploads[i].url>
+Content-Type: <uploads[i].contentType>
+
+<isi file mentah>
+```
+
+```js
+await fetch(item.url, {
+  method: 'PUT',
+  headers: { 'Content-Type': item.contentType }, // wajib sama persis
+  body: file,
+});
+```
+
+- Tanpa device token dan tanpa header `Authorization`/`X-DEVICE-ID`; tanda tangan ada di query string URL. Header auth tambahan membuat R2 menolak request.
+- Header `Content-Type` **wajib** sama persis dengan `contentType`, karena ikut ditandatangani.
+- Body berupa file mentah (binary), bukan `form-data`.
+- Sukses: `200` dengan body kosong. Mengunggah ulang ke URL yang sama menimpa file sebelumnya (aman selama `complete` belum dipanggil, misalnya untuk retake).
+
+Daftar file, urutan tampil (`position`), dan key R2. Jumlah `PHOTO` = `captureCount` frame session; item `PHOTO` ke-n dipakai untuk jepretan ke-n:
+
+| `position`     | `kind`       | `contentType` | Key R2                                                  |
+| -------------- | ------------ | ------------- | ------------------------------------------------------- |
+| 1              | `FRAMED`     | `image/jpeg`  | `{prefix}/tenants/{tenantId}/{sessionId}/framed.jpg`         |
+| 2 … N+1        | `PHOTO`      | `image/jpeg`  | `{prefix}/tenants/{tenantId}/{sessionId}/photo-{n}.jpg`      |
+| N+2            | `GIF`        | `image/gif`   | `{prefix}/tenants/{tenantId}/{sessionId}/gif-combine.gif`    |
+| N+3            | `LIVE_VIDEO` | `video/mp4`   | `{prefix}/tenants/{tenantId}/{sessionId}/live-photo.mp4`     |
+
+`{prefix}` adalah `public` jika `consentPublish = true`, selain itu `private`. Semua file wajib diunggah.
+
+| Respons R2                        | Penyebab                                                                 |
+| --------------------------------- | ------------------------------------------------------------------------ |
+| `403` `Request has expired`       | Lewat 60 menit. Kirim ulang `POST /session/{paymentId}` untuk URL baru   |
+| `403` `SignatureDoesNotMatch`     | `Content-Type` berbeda, ada header auth ikut terkirim, atau URL berubah saat disalin |
+| Diblokir browser (CORS)           | Upload dari renderer Electron, tetapi bucket belum punya CORS rule untuk `PUT` dengan header `Content-Type` dari origin desktop |
 
 ### Selesaikan session — `PATCH /session/:id/complete`
 
-`multipart/form-data`. `:id` adalah **ID session**. Dipanggil ketika pelanggan menekan tombol selesai/unduh QR. Body teks dan header `Idempotency-Key` tidak dipakai endpoint ini.
-
-| Field form-data | Jumlah        | Tipe file yang diterima            | Batas ukuran | Keterangan                                                              |
-| --------------- | ------------- | ---------------------------------- | ------------ | ----------------------------------------------------------------------- |
-| `photos`        | 3–10 file     | `image/jpeg`, `image/png`          | 10 MB / file | Ulangi key `photos` untuk tiap foto; **bukan** `photos[]` atau `photos[0]` |
-| `framed`        | 1 file        | `image/jpeg`, `image/png`          | 10 MB        | Wajib. Foto dengan frame                                                |
-| `gif`           | 1 file        | `image/gif`, `video/mp4`           | 15 MB        | Wajib. Sementara boleh berupa MP4                                       |
-| `livePhoto`     | 1 file        | Tidak divalidasi                   | 25 MB (batas Multer) | Dibutuhkan oleh kode; lihat [batasan](#9-batasan-implementasi) |
-
-Batas Multer: maksimal 13 file per request dan 25 MB per file. Field file lain ditolak.
+`:id` adalah **ID session**. Tanpa body. Dipanggil setelah semua file di `uploads` berhasil diunggah.
 
 Langkah backend:
 
-1. Cari session untuk tenant dan booth token. Tidak ditemukan → `404`; sudah `COMPLETED` → `409 Session already Completed`. Session `INTERRUPTED` tidak ditolak di langkah ini, tetapi gagal `409` di langkah 4 setelah file terunggah.
-2. Tentukan prefix R2: `public` jika `consentPublish = true`, selain itu `private`.
-3. Unggah semua file ke R2 secara paralel dengan key yang dibuat server (tabel di bawah). Nama file dari client tidak dipakai.
-4. Dalam satu transaction: ubah session `IN_PROGRESS` menjadi `COMPLETED` (isi `completedAt` dan `downloadTokenHash`), lalu insert satu baris `media` per file. Jika update tidak mengenai baris (request lain sudah menyelesaikan, atau session bukan `IN_PROGRESS`), `409 Session already finished` dan seluruh transaction dibatalkan.
-5. Jika langkah 3 atau 4 gagal selain karena `409`, file yang sudah terunggah dihapus dari R2. Kegagalan penghapusan hanya dicatat di log. Pada `409`, file tidak dihapus karena key-nya sama dengan milik request yang menang. Akibatnya, file dari percobaan `complete` pada session `INTERRUPTED` tertinggal di R2.
-6. Respons berisi URL halaman download.
+1. Cari session untuk tenant dan booth token. Tidak ditemukan → `404`. Status bukan `IN_PROGRESS` → `409 Session already COMPLETED` / `409 Session already INTERRUPTED`.
+2. Susun ulang daftar file yang sama seperti saat create session (dari `consentPublish` dan `captureCount`), lalu cek tiap key di R2 dengan `HEAD`. File yang tidak ada atau berukuran 0 → `400 Missing uploaded files: framed.jpg, photo-2.jpg, ...`.
+3. Dalam satu transaction: ubah session `IN_PROGRESS` menjadi `COMPLETED` (isi `completedAt`), lalu insert satu baris `media` per file (`contentType` dari daftar file, `sizeBytes` dari hasil `HEAD`). Jika update tidak mengenai baris (request lain menyelesaikan lebih dulu) → `409 Session already finished`.
 
-Key R2 dan urutan tampil (`position`):
+Ukuran file tidak dibatasi; hanya dicek lebih dari 0 byte.
 
-| `position`     | `kind`       | Key                                                   |
-| -------------- | ------------ | ----------------------------------------------------- |
-| 1              | `FRAMED`     | `{prefix}/tenants/{tenantId}/{sessionId}/framed.{ext}`      |
-| 2 … N+1        | `PHOTO`      | `{prefix}/tenants/{tenantId}/{sessionId}/photo-{n}.{ext}`   |
-| berikutnya     | `GIF`        | `{prefix}/tenants/{tenantId}/{sessionId}/gif-combine.{ext}` |
-| terakhir       | `LIVE_VIDEO` | `{prefix}/tenants/{tenantId}/{sessionId}/live-photo.{ext}`  |
-
-`{ext}` berasal dari mimetype: `image/jpeg` → `jpg`, `image/png` → `png`, `image/gif` → `gif`, `video/mp4` → `mp4`.
+Respons `200`, tanpa `data`:
 
 ```json
 {
-  "message": "Session Photo has completed, please wait for qr photo",
-  "statusCode": 200,
-  "data": {
-    "url": "https://photos.example.com/s/Qm9uZ2Fp...43-karakter"
-  }
+  "message": "Session Photo has completed",
+  "statusCode": 200
 }
 ```
 
-- `data.url` adalah isi QR yang ditampilkan ke pelanggan: `{DOWNLOAD_PAGE_URL}s/{token}`. Karena kode menyambung `s/` langsung, `DOWNLOAD_PAGE_URL` harus diakhiri `/`.
-- Token (43 karakter base64url) **hanya muncul di respons ini**. Database hanya menyimpan hash SHA-256-nya (`downloadTokenHash`), sehingga token tidak dapat diambil ulang. Jika respons hilang, belum ada endpoint untuk membuat QR baru.
+Setelah ini, tampilkan QR dari `downloadUrl` yang diterima di `POST /session/{paymentId}` terakhir.
 
 | Status | Message                                                       | Penyebab                                                          |
 | ------ | ------------------------------------------------------------- | ----------------------------------------------------------------- |
-| 400    | `Photos must contain 3 to 10 files`                           | Jumlah `photos` di luar 3–10                                      |
-| 400    | `framed is required`, `gif is required`, atau `framed, gif are required` | Field wajib tidak ada                                  |
-| 400    | `{field} has an unsupported file type`                        | Mimetype tidak diizinkan untuk field tersebut                     |
-| 400    | `{field} must not exceed {n}MB`                               | File melebihi batas per field                                     |
-| 400/413 | Error dari Multer                                            | Field file tidak dikenal, lebih dari 13 file, atau file lebih dari 25 MB (perilaku bawaan Nest; belum diuji) |
+| 400    | Pesan dari `ParseUUIDPipe`                                    | `:id` bukan UUID                                                  |
+| 400    | `Missing uploaded files: ...`                                 | Ada file di `uploads` yang belum diunggah atau kosong             |
 | 404    | `Session not found`                                           | Session tidak ada, atau bukan milik tenant/booth token            |
-| 409    | `Session already Completed`                                   | Session sudah `COMPLETED` saat dicek di awal                      |
-| 409    | `Session already finished`                                    | Request lain menyelesaikannya lebih dulu, atau session `INTERRUPTED` |
+| 409    | `Session already COMPLETED` / `Session already INTERRUPTED`   | Session sudah tidak `IN_PROGRESS`                                 |
+| 409    | `Session already finished`                                    | Request `complete` lain menyelesaikannya lebih dulu               |
 
 ### Retensi file
 
@@ -704,39 +736,83 @@ Key R2 dan urutan tampil (`position`):
 
 ### Panduan integrasi desktop — session
 
-1. Setelah payment `PAID` dan pelanggan memilih frame, buat `Idempotency-Key` baru (UUID) untuk session dan simpan di penyimpanan lokal bersama `paymentId` dan `frameId`. Frame yang ditawarkan harus berasal dari `products[].frames` milik product yang dibayar (data install), karena backend menolak frame yang tidak terhubung ke product tersebut.
-2. Kirim `POST /session/{paymentId}` dengan body `consentPublish`, `frameId`, dan `paymentId` (sama dengan path). Jika timeout atau jaringan putus, ulangi dengan key yang **sama**; jangan membuat key baru pada retry. Jika `404 Frame not available for this product`, frame sudah dinonaktifkan atau dilepas dari product: minta pelanggan memilih frame lain (key yang sama boleh dipakai karena session belum dibuat).
-3. Simpan `data.id` (ID session). Jika key hilang (misalnya penyimpanan lokal terhapus), kirim ulang dengan key baru: backend mengembalikan session yang sudah ada untuk payment tersebut.
-4. Setelah sesi foto selesai dan pelanggan menekan tombol selesai, kirim `PATCH /session/{sessionId}/complete` dengan form-data: ulangi `photos` untuk tiap foto, lalu `framed`, `gif`, dan `livePhoto`.
-5. Tampilkan QR dari `data.url`. Simpan URL itu selama QR masih tampil; token tidak bisa dipulihkan dari server.
-6. Jika `PATCH` dijawab `409 Session already Completed` atau `409 Session already finished` setelah respons sebelumnya hilang, session sudah selesai di server tetapi URL tidak dapat diambil lagi (lihat batasan).
-7. Hapus key dan data lokal setelah QR berhasil ditampilkan.
+1. Setelah payment `PAID` dan pelanggan memilih frame, simpan `paymentId` dan `frameId` di penyimpanan lokal. Frame yang ditawarkan harus berasal dari `products[].frames` milik product yang dibayar (data install), karena backend menolak frame yang tidak terhubung ke product tersebut.
+2. Kirim `POST /session/{paymentId}` dengan body `consentPublish` dan `frameId` saja; jangan kirim `paymentId` di body (ditolak `400`). Jika `404 Frame not available for this product`, frame sudah dinonaktifkan atau dilepas dari product: minta pelanggan memilih frame lain.
+3. Simpan `data.id`, `data.downloadUrl`, dan `data.uploads`. **Jangan tampilkan QR dulu.** Mulai kirim [heartbeat](#7-heartbeat) berkala selama sesi foto berjalan.
+4. Setelah pelanggan selesai, unggah setiap item `uploads` ke `url`-nya (lihat [Upload file ke R2](#upload-file-ke-r2)). Pasangkan item `PHOTO` berdasarkan urutan: item `PHOTO` pertama = jepretan ke-1.
+5. Kirim `PATCH /session/{sessionId}/complete`. Jika `400 Missing uploaded files`, unggah file yang disebut lalu panggil lagi.
+6. Setelah `200`, tampilkan QR dari `downloadUrl`.
+7. Jika request `POST /session` timeout, atau URL upload sudah lewat 60 menit, kirim ulang `POST /session/{paymentId}` yang sama. Session yang sama dikembalikan dengan `downloadUrl` dan `uploads` **baru**; buang yang lama.
+8. Jika `complete` dijawab `409 Session already COMPLETED` (misalnya respons sebelumnya hilang), session sudah selesai: tampilkan QR dari `downloadUrl` yang tersimpan.
+9. Hapus data lokal setelah QR berhasil ditampilkan.
 
-Halaman yang dibuka dari `data.url` dijelaskan di [API-public.md](API-public.md).
+Halaman yang dibuka dari `downloadUrl` dijelaskan di [API-public.md](API-public.md).
 
-## 7. Heartbeat (belum selesai)
+## 7. Heartbeat
 
-### `POST /session/:id/hearbeat`
+### `PATCH /session/:id/heartbeat`
 
-> **Masih dalam pengerjaan.** Path, body, dan respons di bawah adalah kondisi kode saat ini dan akan berubah. Jangan dipakai untuk logika recovery sebelum selesai.
+Tanpa WebSocket, desktop mengirim sinyal "masih hidup" beserta langkah pelanggan (`stage`) selama sesi foto berjalan. Endpoint ini sudah menyimpan `stage` dan waktu heartbeat. Bagian yang menandai session `INTERRUPTED` dan membuat voucher kompensasi **belum dibuat** (lihat rancangan di bawah).
 
-Tujuannya: tanpa WebSocket, desktop mengirim sinyal "masih hidup" beserta langkah pelanggan (`stage`) selama sesi foto berjalan. Jika booth berhenti mengirim heartbeat terlalu lama, backend menandai session `INTERRUPTED` dan membuat voucher gratis sebagai kompensasi.
+`:id` adalah **ID session**, divalidasi `ParseUUIDPipe`. Path sebelumnya `POST /session/:id/hearbeat` sudah diganti dan sekarang menghasilkan `404`.
 
-Kondisi kode saat ini:
+```http
+PATCH /session/0194a8e2-7b3c-7d41-8f12-3a4b5c6d7e8f/heartbeat
+Authorization: Bearer <device token>
+X-DEVICE-ID: DEVICE-JKT-001
+Content-Type: application/json
+```
 
-- Path memakai ejaan `hearbeat` (tanpa `t`). `:id` adalah ID session, divalidasi `ParseUUIDPipe`.
-- Body divalidasi sebagai **`SessionDto`** (DTO milik `POST /session/:id`), sehingga request harus membawa `consentPublish`, `frameId`, dan `paymentId` agar tidak ditolak `400`. Nilainya tidak dipakai. DTO yang seharusnya, `CreateActivityDto` (`status`: `TAKING_PHOTOS`, `EDITING`, `SCANNING`) di `src/dto/hearBeat.dto.ts`, belum dipakai.
-- Backend mencari session untuk tenant dan booth token. Tidak ditemukan → `404 Session not found`; sudah `COMPLETED` → `409 Session already Completed`. Session `INTERRUPTED` tidak ditolak.
-- **Belum menyimpan apa pun.** Kolom `stage` sudah ada di schema (belum di-migrate), tetapi tidak diubah, dan kolom `last_heartbeat_at` belum ada.
-- Respons `201`, message default `Request completed successfully`, `data` berisi ID session.
+```json
+{ "stage": "EDITING" }
+```
 
-Rancangan yang sudah disepakati (belum diimplementasikan):
+| Field   | Tipe   | Validasi / perilaku                                                                 |
+| ------- | ------ | ----------------------------------------------------------------------------------- |
+| `stage` | string | Wajib. `TAKING_PHOTOS`, `EDITING`, atau `SCANNING`. Field lain ditolak `400`         |
+
+Langkah backend:
+
+1. Satu `UPDATE` bersyarat: `stage = ?` dan `lastHeartbeatAt = now()` untuk session dengan ID tersebut, milik tenant dan booth token, berstatus `IN_PROGRESS`, dan `stage` lama **tidak lebih maju** dari `stage` baru (urutan `TAKING_PHOTOS` = 1, `EDITING` = 2, `SCANNING` = 3). Mengirim `stage` yang sama berulang kali diperbolehkan, jadi heartbeat biasa cukup mengirim `stage` saat ini.
+2. Jika `stage = SCANNING`, `completedAt` juga diisi waktu sekarang. Status tetap `IN_PROGRESS`; `completedAt` ditimpa lagi saat `complete` berhasil.
+3. Jika update tidak mengenai baris, backend mencari session:
+   - tidak ada atau bukan milik tenant/booth token → `404 Session not found`;
+   - status bukan `IN_PROGRESS` → `409 Session already COMPLETED` atau `409 Session already INTERRUPTED`;
+   - masih `IN_PROGRESS` (artinya `stage` yang dikirim lebih mundur) → tetap `200`, tetapi **tidak ada yang disimpan**, termasuk `lastHeartbeatAt`.
+
+Respons `200`, message default `Request completed successfully`, tanpa `data`:
+
+```json
+{
+  "message": "Request completed successfully",
+  "statusCode": 200
+}
+```
+
+| Status | Message                                                                   | Penyebab                                                   |
+| ------ | ------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| 400    | Pesan dari `ParseUUIDPipe`                                                | `:id` bukan UUID                                           |
+| 400    | Array pesan validasi, misalnya `Invalid stage. Allowed values: TAKING_PHOTOS, EDITING, SCANNING` | `stage` tidak ada atau tidak dikenal, atau ada field lain |
+| 404    | `Session not found`                                                       | Session tidak ada, atau bukan milik tenant/booth token     |
+| 409    | `Session already COMPLETED` / `Session already INTERRUPTED`              | Session sudah tidak `IN_PROGRESS`                          |
+
+Perilaku desktop:
+
+| Hasil heartbeat                    | Arti                                  | Tindakan desktop                                                                 |
+| ---------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------- |
+| `200`                              | Normal                                | Lanjut                                                                           |
+| Timeout, jaringan putus, `5xx`     | Server atau jaringan bermasalah       | Sesi foto **tetap berjalan**; simpan `stage` terakhir dan terus coba lagi        |
+| `409 Session already COMPLETED`    | Session sudah diselesaikan            | Hentikan heartbeat                                                               |
+| `409 Session already INTERRUPTED`  | Server sudah menutup session          | Hentikan sesi, tampilkan "Sesi terputus, silakan hubungi operator" (status ini belum pernah diisi server) |
+| `404`                              | ID session salah atau token booth lain | Hentikan heartbeat dan catat di log                                             |
+
+Jangan pernah mengirim `stage` yang lebih mundur dari yang sudah terkirim: request itu dijawab `200` tetapi tidak memperbarui `lastHeartbeatAt`, sehingga nanti bisa dianggap terputus oleh sweeper.
+
+Rancangan yang sudah disepakati untuk bagian yang belum dibuat:
 
 | Bagian              | Rancangan                                                                                     |
 | ------------------- | --------------------------------------------------------------------------------------------- |
-| Body                | `{ "stage": "TAKING_PHOTOS" \| "EDITING" \| "SCANNING" }`                                       |
-| Penyimpanan         | `UPDATE session SET stage = ?, last_heartbeat_at = now() WHERE id AND tenant AND booth AND status = 'IN_PROGRESS'`. Idempotent; aman di-retry. Kolom baru: `last_heartbeat_at` (default `now()` saat session dibuat) dan `interrupted_at` |
-| Respons             | `200` bila tersimpan; `409` dengan status terbaru bila session sudah `COMPLETED`/`INTERRUPTED`; `404` bila tidak ditemukan |
+| Kolom tambahan      | `interrupted_at` (waktu session ditandai terputus). Belum ada di schema |
 | Interval dan ambang | Desktop mengirim heartbeat berkala (sekitar 2–3 detik). Session dianggap terputus bila tidak ada heartbeat sekitar 10–20 detik (angka final belum ditetapkan) |
 | Penanda terputus    | Job sweeper di server mengubah session `IN_PROGRESS` yang heartbeat-nya basi menjadi `INTERRUPTED` |
 | Server bermasalah   | Sweeper menyimpan `healthySince` (waktu server terakhir mulai sehat: saat start, setelah event loop macet, atau setelah query DB gagal). Session dianggap basi bila `GREATEST(last_heartbeat_at, healthySince) < now() - ambang`, sehingga server yang mati atau DB yang putus tidak menghasilkan `INTERRUPTED` palsu |
@@ -744,14 +820,6 @@ Rancangan yang sudah disepakati (belum diimplementasikan):
 | Kompensasi          | Dalam transaction yang sama dengan perubahan status, sistem membuat voucher `SINGLE`, `voucherType = SYSTEM_ERROR`, diskon 100%, `quota = 1`, ditautkan ke session (kolom unik, misalnya `vouchers.source_session_id`) agar satu session hanya mendapat satu voucher |
 | Penyerahan kode     | Operator melihat kode dari dashboard (misalnya daftar session `INTERRUPTED`) lalu memberikannya ke pelanggan. Kode tidak ditampilkan di layar booth |
 | Penukaran           | Pelanggan memakai kode di `POST /payment` seperti voucher biasa; total Rp0 langsung `PAID` tanpa Midtrans |
-
-Perilaku desktop yang direncanakan:
-
-| Hasil heartbeat                    | Arti                                  | Tindakan desktop                                                                 |
-| ---------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------- |
-| `200`                              | Normal                                | Lanjut                                                                           |
-| Timeout, jaringan putus, `5xx`     | Server atau jaringan bermasalah       | Sesi foto **tetap berjalan**; simpan `stage` terakhir dan terus coba lagi        |
-| `409` dengan status `INTERRUPTED`  | Server sudah menutup session          | Hentikan sesi, tampilkan "Sesi terputus, silakan hubungi operator"               |
 
 Keputusan yang masih terbuka: apakah voucher kompensasi dibatasi ke product yang sama (voucher belum punya kolom product), booth mana saja yang boleh menukarnya, dan berapa lama masa berlakunya. Kasus payment `PAID` yang booth-nya mati **sebelum** `POST /session/:id` terkirim tidak tertangkap heartbeat dan perlu pengecekan terpisah.
 
@@ -763,9 +831,14 @@ Keputusan yang masih terbuka: apakah voucher kompensasi dibatasi ke product yang
 4. Dengan device token + `X-DEVICE-ID`, kirim `POST /payment` dengan header `Idempotency-Key` (UUID baru) dan body `{ "productId" }` (tambah `voucherCode` bila menguji voucher; tanpa `frameId`). Kirim ulang request yang sama untuk memastikan payment yang sama dikembalikan. Untuk voucher `BULK`, pakai salah satu kode dari CSV, lalu pastikan kode yang sama ditolak `404` pada payment berikutnya.
 5. Uji pembatalan: buat payment baru, lalu kirim `POST /payment/:id/cancel`. Pastikan `GET /payment/:id/status` menjadi `CANCELLED`, kuota voucher kembali, dan request cancel kedua tetap sukses.
 6. Buat payment lagi, bayar melalui QRIS simulator Midtrans sandbox memakai `qrString`, lalu panggil `GET /payment/:id/status` sampai `paymentStatus` menjadi `PAID`.
-7. (Jalankan migration status session terlebih dahulu; lihat catatan di [Session](#6-session).) Kirim `POST /session/{paymentId}` dengan header `Idempotency-Key` (UUID baru) dan body `{ "consentPublish": false, "frameId": "<frame dari products[].frames product yang dibayar>", "paymentId": "<paymentId>" }`. Sebelumnya, uji dulu `frameId` dari product lain (harus `404 Frame not available for this product`), karena setelah session terbentuk request berikutnya hanya mengembalikan session yang ada. Pastikan `data.layoutMappingJson` berisi slot frame yang dipilih. Kirim ulang request yang sama untuk memastikan session yang sama dikembalikan. Simpan `data.id`.
-8. Kirim `PATCH /session/{sessionId}/complete` dengan body `form-data`: `photos` (ulangi key 3 kali atau lebih), `framed`, `gif` (boleh MP4), dan `livePhoto`. Simpan `data.url`; token di dalamnya hanya muncul sekali. Request kedua harus dijawab `409 Session already Completed`.
-9. Ambil `data.url` dari langkah sebelumnya dan lanjutkan pengujian halaman download di [API-public.md](API-public.md#alur-pengujian-manual).
+7. Kirim `POST /session/{paymentId}` dengan body `{ "consentPublish": false, "frameId": "<frame dari products[].frames product yang dibayar>" }`. Pastikan body yang masih berisi `paymentId` ditolak `400`. Sebelumnya, uji dulu `frameId` dari product lain (harus `404 Frame not available for this product`), karena setelah session terbentuk request berikutnya hanya mengembalikan session yang ada. Pastikan `data.layoutMappingJson` berisi slot frame yang dipilih. Kirim ulang request yang sama untuk memastikan session yang sama dikembalikan. Simpan `data.id`.
+8. Kirim `PATCH /session/{sessionId}/heartbeat` dengan `{ "stage": "TAKING_PHOTOS" }`, lalu `EDITING`, lalu `SCANNING`; masing-masing harus `200`. Cek di database bahwa `stage` dan `last_heartbeat_at` berubah. Kirim `{ "stage": "EDITING" }` setelah `SCANNING`: tetap `200`, tetapi `stage` dan `last_heartbeat_at` tidak berubah.
+9. Sebelum upload: buka `GET /public/sessions/{token}` (token = bagian setelah `/s/` di `downloadUrl`) dan pastikan `404`. Kirim `PATCH /session/{sessionId}/complete` dan pastikan `400 Missing uploaded files: ...`.
+10. Unggah tiap item `uploads` dengan `PUT` ke `url`-nya, header `Content-Type` sesuai item, body mode **File / Binary** (Bruno) atau `curl --upload-file`, tanpa header auth. Uji juga satu file dengan `Content-Type` lain: harus `403 SignatureDoesNotMatch`.
+11. Kirim `PATCH /session/{sessionId}/complete`: `200`. Request kedua `409 Session already COMPLETED`; heartbeat sesudahnya juga `409 Session already COMPLETED`.
+12. Lanjutkan pengujian halaman download dengan `downloadUrl` di [API-public.md](API-public.md#alur-pengujian-manual).
+
+Langkah 7, 9, 10, dan 11 juga dijalankan otomatis oleh `scripts/session-upload-smoke.mjs`: isi `.smoke.env` (`DEVICE_TOKEN`, `DEVICE_ID`, `PAYMENT_ID`, `FRAME_ID`, opsional `BASE_URL`), lalu `node --env-file=.smoke.env scripts/session-upload-smoke.mjs`. Script mengunggah isi dummy (bukan gambar sungguhan) dan butuh payment `PAID` baru setiap run.
 
 ## 9. Batasan implementasi
 
@@ -793,14 +866,18 @@ Keputusan yang masih terbuka: apakah voucher kompensasi dibatasi ke product yang
 | Payment: endpoint status | Belum ada `Cache-Control: no-store` maupun rate limit per device |
 | Payment: konfigurasi | Server key selalu dibaca dari `SERVER_KEY_SANDBOX`, termasuk ketika `MIDTRANS_IS_PRODUCTION=true`                                                                                                                                                                                                          |
 | Payment → session    | Status `PAID` tidak otomatis membuat session; desktop harus memanggil `POST /session/:paymentId`. Alur order/session pada `docs/payment-session-recovery-flow.md` (tabel order, rekonsiliasi, recovery) belum diimplementasikan                                                                            |
-| Session: migration status | Schema memakai enum `IN_PROGRESS`/`COMPLETED`/`INTERRUPTED` dan kolom `stage`, tetapi migration-nya belum dibuat. Database lama masih `varchar` dengan constraint `STARTED`/`FINISHED`, jadi migration perlu mengubah data lama (`STARTED` → `IN_PROGRESS`, `FINISHED` → `COMPLETED`) sebelum constraint baru dipasang. Nama tipe enum di Postgres juga sangat umum (`status`, `stage`) dan bisa bentrok dengan enum lain. Selama belum di-migrate, pengecekan "booth sedang dipakai" di dashboard juga tidak mengenali session `STARTED` |
-| Session: `paymentId` di body | `SessionDto` mewajibkan `paymentId`, padahal service memakai `:id`. Desktop harus mengirim ID payment dua kali; nilai di body tidak dicek kecocokannya |
-| Session: `livePhoto` | Pipe tidak mewajibkan `livePhoto` dan tidak memvalidasi tipe/ukurannya (aturan masih dikomentari), tetapi `updateSession` langsung membaca `files.livePhoto[0]`. Tanpa field itu `PATCH /session/:id/complete` gagal dengan `500` setelah validasi lolos, sebelum ada file yang diunggah; field ini praktis wajib                |
+| Session: migration status | Migration `busy_randall` langsung meng-cast kolom `status` ke enum tanpa mengubah data lama. Database lain (staging/production) yang masih berisi `STARTED`/`FINISHED` akan gagal saat migrate; data perlu diubah dulu (`STARTED` → `IN_PROGRESS`, `FINISHED` → `COMPLETED`). Nama tipe enum di Postgres juga sangat umum (`status`, `stage`) dan bisa bentrok dengan enum lain |
 | Session: `DOWNLOAD_PAGE_URL` | URL QR disusun `${DOWNLOAD_PAGE_URL}s/${token}` tanpa menambahkan `/`. Jika variabel tidak diakhiri `/`, hasilnya menjadi `https://host` + `s/token` tanpa pemisah                                                                                                                                  |
 | Session: `previewUrl` | `StorageService.getUrl(key)` saat ini mengembalikan key R2 apa adanya, bukan URL. Akibatnya `previewUrl` di `GET /public/sessions/:token` tidak dapat dibuka browser. Presigned URL pratinjau (`previewUrl()` di `StorageService`) tidak dipakai oleh endpoint ini                                         |
-| Session: respons POST | `POST /session/:id` mengembalikan seluruh baris session, termasuk `idempotencyKey` dan, untuk replay session yang sudah selesai, `downloadTokenHash`. Hash tidak dapat dipakai sebagai token, tetapi tidak perlu diekspos                                                                                    |
-| Session: QR hilang   | Token hanya ada di respons `PATCH .../complete` dan database hanya menyimpan hash-nya. Belum ada endpoint untuk membuat ulang QR; jika respons hilang, `PATCH` kedua dijawab `409` tanpa URL                                                                                                                |
-| Session: session tertinggal | Belum ada job yang menandai session `IN_PROGRESS` yang ditinggalkan menjadi `INTERRUPTED`, dan belum ada voucher kompensasi (lihat rancangan di [Heartbeat](#7-heartbeat-belum-selesai)). Satu payment tetap hanya bisa punya satu session |
-| Session: `complete` untuk `INTERRUPTED` | Pengecekan awal hanya menolak `COMPLETED`. Session `INTERRUPTED` baru ditolak setelah semua file terunggah ke R2, dan file itu tidak dihapus karena jalur `409` sengaja tidak membersihkan file |
+| Session: QR hilang   | Token hanya ada di respons `POST /session/:id` dan database hanya menyimpan hash-nya. Selama session `IN_PROGRESS`, request ulang membuat token baru. Setelah `COMPLETED`, token tidak bisa diambil lagi; jika desktop kehilangan `downloadUrl`, belum ada endpoint untuk membuat ulang QR |
+| Session: session tertinggal | Belum ada job yang menandai session `IN_PROGRESS` yang ditinggalkan menjadi `INTERRUPTED`, dan belum ada voucher kompensasi (lihat rancangan di [Heartbeat](#7-heartbeat)). Satu payment tetap hanya bisa punya satu session |
+| Session: URL upload setelah selesai | Presigned URL tetap berlaku sampai 60 menit walaupun session sudah `COMPLETED`, dan key-nya sama dengan key final. Selama rentang itu, pemegang URL bisa menimpa file pelanggan; baris `media` (ukuran) tidak ikut berubah |
+| Session: ukuran file | Presigned PUT di R2 tidak bisa membatasi ukuran, dan `complete` hanya mengecek ukuran lebih dari 0. File sangat besar tetap diterima. Di prefix `public/` file seperti ini tidak pernah dihapus otomatis |
+| Session: isi file | `complete` hanya mengecek file ada; isi tidak divalidasi. File yang bukan gambar/video tetap tercatat dengan `contentType` dari daftar file |
+| Session: file tertinggal | Session yang tidak pernah `complete` (terputus, ditinggal) bisa menyisakan file di R2 tanpa baris `media`. Untuk `private/` akan terhapus oleh lifecycle rule; untuk `public/` tidak |
+| Session: CORS | Upload dari renderer Electron butuh CORS rule di bucket R2 (`PUT`, header `Content-Type`, origin desktop). Dikonfigurasi manual di dashboard Cloudflare |
 | Session: retensi R2  | Penghapusan file `private/` setelah 7 hari bergantung pada lifecycle rule bucket yang dikonfigurasi manual. Kode tidak menghapus file kedaluwarsa, dan `expiresAt` dihitung dari pembuatan session, bukan dari penyelesaian                                                                                  |
-| Heartbeat            | Endpoint belum menyimpan `stage` maupun waktu heartbeat, body divalidasi dengan `SessionDto` (bukan `CreateActivityDto`), dan path masih bernama `hearbeat`. Belum ada sweeper, kolom `last_heartbeat_at`, maupun endpoint dashboard untuk melihat session `INTERRUPTED` beserta kode voucher kompensasinya |
+| Heartbeat: `stage` mundur | `stage` yang lebih mundur dijawab `200` tanpa menyimpan apa pun, termasuk `lastHeartbeatAt`. Desktop tidak tahu heartbeat-nya diabaikan, dan session yang masih hidup bisa dianggap basi oleh sweeper nanti |
+| Heartbeat: `completedAt` | `stage = SCANNING` mengisi `completedAt` walaupun status masih `IN_PROGRESS`. Session yang terputus saat scanning akan punya `completedAt` padahal tidak selesai; nilai ini juga ditimpa saat `complete` |
+| Heartbeat: belum selesai | Belum ada sweeper yang mengubah session menjadi `INTERRUPTED`, kolom `interrupted_at`, voucher kompensasi, maupun endpoint dashboard untuk melihat session `INTERRUPTED` beserta kodenya. `DTO` lama `CreateActivityDto` (`src/dto/hearBeat.dto.ts`) tidak lagi dipakai |
+| Session: kode tidak terpakai | `findByIdempotencyKey` di repository session masih ada tetapi tidak dipanggil, dan sekarang hanya memfilter tenant + booth |
